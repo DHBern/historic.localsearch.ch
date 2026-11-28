@@ -159,3 +159,31 @@ test('the hits of the years add up to the hits of the result', async ({ request 
 	expect(one.years).toBeUndefined();
 	expect((await ask({ ...form, mapyear: '19x0' })).status).toBe(400);
 });
+
+test('after a change of the year the map still asks for tiles that exist (whole zoom steps)', async ({
+	page
+}) => {
+	const asked: string[] = [];
+	await page.route('https://wmts.geo.admin.ch/**', (route) => {
+		asked.push(route.request().url());
+		return route.abort();
+	});
+	await openMap(page, '?year=1880');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-year', '1880');
+	// out to the smallest zoom, which lies between two steps of the tiles (6.5)
+	await expect(async () => {
+		if ((await map.getAttribute('data-zoom')) !== '6.5') {
+			await map.locator('.leaflet-control-zoom-out').click();
+		}
+		expect(await map.getAttribute('data-zoom')).toBe('6.5');
+	}).toPass();
+	await expect(map).toHaveAttribute('data-zoom', '6.5');
+	await page.getByTestId('year-next').click();
+	await expect(map).toHaveAttribute('data-year', '1881');
+	await expect
+		.poll(() => asked.filter((url) => url.includes('/18811231/')).length)
+		.toBeGreaterThan(0);
+	const zooms = asked.map((url) => url.split('/3857/')[1].split('/')[0]);
+	expect(zooms.filter((zoom) => !/^\d+$/.test(zoom))).toEqual([]);
+});

@@ -164,10 +164,15 @@
 		const now = year;
 		if (!map || !tiles || now === shownYear) return;
 		shownYear = now;
-		map.attributionControl.removeAttribution(tiles.options.attribution as string);
-		tiles.options.attribution = m.map_attribution({ year: String(now) });
-		map.attributionControl.addAttribution(tiles.options.attribution);
-		tiles.setUrl(tileUrl(now));
+		// a new layer instead of setUrl: on a zoom between two steps (zoomSnap) Leaflet redraws a layer with that
+		// zoom unrounded, and asks for tiles that do not exist (…/8.25/…)
+		tiles.remove();
+		tiles = leaflet!
+			.tileLayer(tileUrl(now), {
+				attribution: m.map_attribution({ year: String(now) }),
+				maxZoom: 15
+			})
+			.addTo(map);
 	});
 
 	// streets of the chosen town: small red dots, and the view goes to where they are

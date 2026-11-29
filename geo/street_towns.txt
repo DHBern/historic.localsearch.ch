@@ -3,3 +3,5 @@
 261	Zürich
 2701	Basel
 351	Bern
+5586	Lausanne
+6621	Genève

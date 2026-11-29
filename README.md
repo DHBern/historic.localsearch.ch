@@ -75,7 +75,9 @@ is in `geo/out/places.tsv` after a run.
 
 Street points come from the official directory of streets of swisstopo (source: Federal Office of Topography
 swisstopo). `geo/ref/streets_official.csv` holds the streets of the listed towns only; after adding a town, download
-the directory and run `python3 geo/ref_streets.py <file>`, then `geo/build.sh`.
+the directory and run `python3 geo/ref_streets.py <file>`, then `geo/build.sh`. French street fields
+("av. Gare 12", "bd Gges-Favon", "Maupas") are matched by their own rules; a town counts as French when most of
+its streets are a Rue, Chemin or Avenue.
 
 The occupation register is `occ/register.tsv`: one row per normalised occupation or trade, with one of 16 coarse
 classes, its name in German, French and Italian, and a pattern of stems and abbreviations. `occ/register.py` matches

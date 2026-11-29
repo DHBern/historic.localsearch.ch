@@ -233,6 +233,27 @@ class Places(unittest.TestCase):
 
 
 class Streets(unittest.TestCase):
+    def test_french_street_fields(self):
+        reg = build_streets.register()
+        f = lambda bfs, street: (build_streets.find(reg, bfs, street) or [None])[0]
+        # the kind of street abbreviated, the article left out, the house number before or after
+        self.assertEqual(f("5586", "av. Gare 12"), "Avenue de la Gare")
+        self.assertEqual(f("6621", "20 r. du Rhône"), "Rue du Rhône")
+        self.assertEqual(f("6621", "r. Mt-Blanc"), "Rue du Mont-Blanc")
+        # a first name the book shortens or leaves out
+        self.assertEqual(f("6621", "bd Gges-Favon 3"), "Boulevard Georges-FAVON")
+        self.assertEqual(f("5586", "av. J.-Olivier"), "Avenue Juste-Olivier")
+        self.assertEqual(f("6621", "r. Petitot"), "Rue Jean-PETITOT")
+        # no kind of street: the one street of that name; street and stairs of one name are one place
+        self.assertEqual(f("5586", "Maupas 20"), "Rue du Maupas")
+        self.assertEqual(f("5586", "Gd-Chêne"), "Rue du Grand-Chêne")
+        # another place, a neighbouring town, a bare abbreviation: no point
+        self.assertIsNone(f("6621", "r. Vautier 45, Carouge"))
+        self.assertIsNone(f("5586", "Renens"))
+        self.assertIsNone(f("6621", "r."))
+        # the German towns are read as before
+        self.assertEqual(f("261", "Forchstr. 381"), "Forchstrasse")
+
     def test_the_street_name_in_a_street_field(self):
         c = build_streets.clean
         self.assertEqual(c("Forchstr. 381"), "Forchstrasse")

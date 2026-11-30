@@ -64,8 +64,11 @@ export function incompleteYears(
 		lastPage: number | null;
 		withFields: number;
 	}[],
-	catalogue: string[]
+	catalogue: string[],
+	/** volumes with a gap where entries are known to be missing (#29), whatever their share of pages */
+	lost: string[] = []
 ): YearGaps[] {
+	const known = new Set(lost);
 	const years = new Map<number, YearGaps>();
 	const of = (year: number) => {
 		if (!years.has(year)) years.set(year, { year, missing: [], gaps: [], noFields: [] });
@@ -81,7 +84,7 @@ export function incompleteYears(
 	for (const volume of volumes) {
 		const share = pageShare(volume.pages, volume.firstPage, volume.lastPage);
 		if (volume.withFields === 0) of(volume.year).noFields.push(volumeLabel(volume.file));
-		else if (share !== null && share < GAP_SHARE)
+		else if ((share !== null && share < GAP_SHARE) || known.has(volume.file))
 			of(volume.year).gaps.push(volumeLabel(volume.file));
 	}
 	return [...years.values()].sort((a, b) => a.year - b.year);

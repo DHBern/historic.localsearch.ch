@@ -94,6 +94,23 @@ export const volumes = pgTable('volumes', {
 	updated: timestamp({ withTimezone: true }).notNull()
 });
 
+/**
+ * Runs of pages without entries inside a volume, filled by db/volumes.sql (#29). `kind` says what the scans show:
+ * 'entries' (entries are missing), 'other' (the pages hold none), null (not looked at).
+ */
+export const volumeGaps = pgTable(
+	'volume_gaps',
+	{
+		file: text().notNull(),
+		firstPage: integer('first_page').notNull(),
+		lastPage: integer('last_page').notNull(),
+		pages: integer().notNull(),
+		kind: text(),
+		note: text()
+	},
+	(table) => [primaryKey({ columns: [table.file, table.firstPage] })]
+);
+
 /** The books a search can be limited to, filled by db/books.sql after db/volumes.sql (#50). */
 export const books = pgTable('books', {
 	book: text().primaryKey(),

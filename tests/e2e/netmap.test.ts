@@ -284,3 +284,117 @@ test('the network groups of 1938–1950 can be shown as areas, with the source o
 	expect(data.covered).toBe(1);
 	expect((await request.get('/map/data?areas=1&year=1940')).status()).toBe(400);
 });
+
+// #93: a 1×1 picture stands in for a tile; the tiles of chosen years are held back until the test lets them go
+const TILE = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+	'base64'
+);
+async function holdTiles(page: import('@playwright/test').Page, year: number) {
+	const asked: string[] = [];
+	const held: (() => void)[] = [];
+	let open = false;
+	await page.route('https://wmts.geo.admin.ch/**', async (route) => {
+		const url = route.request().url();
+		asked.push(url);
+		if (!open && url.includes(`/${year}1231/`)) await new Promise<void>((go) => held.push(go));
+		await route.fulfill({ contentType: 'image/png', body: TILE });
+	});
+	return {
+		asked,
+		held,
+		release: () => {
+			open = true;
+			held.splice(0).forEach((go) => go());
+		}
+	};
+}
+
+test('the map of the year before stays until the map of the new year has loaded (#93)', async ({
+	page
+}) => {
+	const tiles = await holdTiles(page, 1881);
+	await openMap(page, '?year=1880');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-background', '1880');
+	await page.getByTestId('year-next').click();
+	await expect(map).toHaveAttribute('data-year', '1881');
+	await expect.poll(() => tiles.held.length).toBeGreaterThan(0);
+	// the tiles of 1881 are on their way: the map of 1880 is still there, and the source line still names it
+	await expect(map).toHaveAttribute('data-background', '1880');
+	expect(await map.locator('.leaflet-tile-pane img[src*="/18801231/"]').count()).toBeGreaterThan(0);
+	await expect(map.locator('.leaflet-control-attribution')).toContainText('Stand 1880');
+	tiles.release();
+	await expect(map).toHaveAttribute('data-background', '1881');
+	await expect(map.locator('.leaflet-tile-pane img[src*="/18801231/"]')).toHaveCount(0);
+	await expect(map.locator('.leaflet-control-attribution')).toContainText('Stand 1881');
+	await expect(map.locator('.leaflet-control-attribution')).not.toContainText('Stand 1880');
+});
+
+test('a year passed before its map came is dropped: the map goes from 1880 to the year the reader stops at (#93)', async ({
+	page
+}) => {
+	const tiles = await holdTiles(page, 1881);
+	await openMap(page, '?year=1880');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-background', '1880');
+	await page.getByTestId('year-next').click();
+	await expect.poll(() => tiles.held.length).toBeGreaterThan(0);
+	await page.getByTestId('year-next').click();
+	// 1882 is not held: it comes, although 1881 never did
+	await expect(map).toHaveAttribute('data-background', '1882');
+	await expect(map.locator('.leaflet-tile-pane img[src*="/18811231/"]')).toHaveCount(0);
+	tiles.release();
+});
+
+test('playing waits for the map of a year, and fetches the next years ahead (#93)', async ({
+	page
+}) => {
+	const tiles = await holdTiles(page, 1882);
+	await openMap(page, '?year=1880');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-background', '1880');
+	await page.getByTestId('year-play').click();
+	await expect(page.getByTestId('year-shown')).toHaveText('1882');
+	await expect.poll(() => tiles.held.length).toBeGreaterThan(0);
+	// the map of 1882 does not come: the run stays at 1882 for more than two of its steps ...
+	await page.waitForTimeout(2200);
+	await expect(page.getByTestId('year-shown')).toHaveText('1882');
+	await expect(map).toHaveAttribute('data-background', '1881');
+	// ... and has asked for the tiles of the years to come in the meantime
+	expect(tiles.asked.some((url) => url.includes('/18831231/'))).toBe(true);
+	tiles.release();
+	await expect(page.getByTestId('year-shown')).toHaveText('1883');
+	await page.getByTestId('year-play').click();
+});
+
+test('a map that is mostly there is shown before the next year is fetched (#93)', async ({
+	page
+}) => {
+	// the tiles of 1881 come, except the last one asked for
+	const held: (() => void)[] = [];
+	let seen = 0;
+	let last = Infinity;
+	await page.route('https://wmts.geo.admin.ch/**', async (route) => {
+		const url = route.request().url();
+		if (url.includes('/18811231/') && ++seen >= last)
+			await new Promise<void>((go) => held.push(go));
+		await route.fulfill({ contentType: 'image/png', body: TILE });
+	});
+	await openMap(page, '?year=1880');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-background', '1880');
+	// (the view settles on the places of the year first)
+	const count = () => map.locator('.leaflet-tile-pane img').count();
+	await expect.poll(count).toBeGreaterThan(2);
+	await page.waitForTimeout(800);
+	last = await count();
+	await page.getByTestId('year-next').click();
+	await expect.poll(() => held.length).toBe(1);
+	await page.getByTestId('year-next').click();
+	await expect(map).toHaveAttribute('data-year', '1882');
+	// 1881 is not thrown away: once its last tile is there it is shown, and 1882 follows
+	await expect(map).toHaveAttribute('data-background', '1880');
+	held.splice(0).forEach((go) => go());
+	await expect(map).toHaveAttribute('data-background', '1882');
+});

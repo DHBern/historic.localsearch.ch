@@ -52,21 +52,50 @@
 		else timer = setTimeout(() => void show(year), 150);
 	}
 
+	// Playing (#93): a year stays at least STEP_MS, and until its map has loaded, but never longer than WAIT_MS:
+	// on a slow connection the run slows down instead of showing circles over a map that is not there yet.
+	const STEP_MS = 900;
+	const WAIT_MS = 5000;
+	const AHEAD = 2; // years whose map is fetched while the current one is shown
 	let playing = $state(false);
-	let player: ReturnType<typeof setInterval> | undefined;
+	let run = 0;
+	let backgroundYear: number | undefined;
+	let arrived: (() => void) | undefined;
+	function onbackground(of: number) {
+		backgroundYear = of;
+		arrived?.();
+	}
+	const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+	function mapOf(wanted: number) {
+		return new Promise<void>((resolve) => {
+			const check = () => {
+				if (backgroundYear === wanted) resolve();
+			};
+			arrived = check;
+			check();
+			setTimeout(resolve, WAIT_MS);
+		});
+	}
 	function stop() {
 		playing = false;
-		clearInterval(player);
+		run++;
 	}
-	function play() {
+	async function play() {
 		if (playing) return stop();
 		playing = true;
+		const mine = ++run;
 		if (year >= last) go(first, true);
-		player = setInterval(() => {
-			if (year >= last) return stop();
-			go(year + 1, true);
-		}, 900);
+		await Promise.all([pause(STEP_MS), mapOf(year)]);
+		while (mine === run && year < last) {
+			const next = year + 1;
+			go(next, true);
+			await Promise.all([pause(STEP_MS), mapOf(next)]);
+		}
+		if (mine === run) stop();
 	}
+	const ahead = $derived(
+		playing ? Array.from({ length: AHEAD }, (_, i) => year + 1 + i).filter((y) => y <= last) : []
+	);
 
 	// one municipality: its entries per year instead of those of the country
 	let picked = $state<{ bfs: number; name: string }>();
@@ -113,7 +142,7 @@
 		ready = true;
 		return () => {
 			clearTimeout(timer);
-			clearInterval(player);
+			run++;
 		};
 	});
 
@@ -272,6 +301,8 @@
 				unit="entries"
 				selected={picked?.bfs}
 				areas={areasNow}
+				{ahead}
+				{onbackground}
 				onpick={pick}
 			/>
 		</div>

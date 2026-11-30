@@ -29,6 +29,8 @@
 		largest,
 		keepView = false,
 		unit = 'hits',
+		ahead,
+		onbackground,
 		onpick
 	}: {
 		places: MapPlace[];
@@ -45,6 +47,10 @@
 		keepView?: boolean;
 		/** what a circle counts: hits of a search, or entries of a year */
 		unit?: 'hits' | 'entries';
+		/** years whose background is fetched ahead for the view on screen (#93: playing through the years) */
+		ahead?: number[];
+		/** the background of this year is now on screen (it follows `year` once its tiles have loaded) */
+		onbackground?: (year: number) => void;
 		onpick: (place: MapPlace) => void;
 	} = $props();
 
@@ -53,7 +59,9 @@
 	let circles: LayerGroup | undefined;
 	let dots: LayerGroup | undefined;
 	let shapes: LayerGroup | undefined;
-	let tiles: TileLayer | undefined;
+	let tiles: TileLayer | undefined; // the background on screen
+	let coming: TileLayer | undefined; // the background of the year asked for, while its tiles load
+	let background = $state<number>(); // the year of the background on screen
 	let leaflet: typeof import('leaflet') | undefined;
 	let drawn: MapPlace[] | undefined; // the places the circles on the map stand for
 	let zoom = $state<number>(); // for tests
@@ -144,10 +152,8 @@
 			]);
 			map.attributionControl.setPrefix(false);
 			shownYear = year;
-			tiles = L.tileLayer(tileUrl(year), {
-				attribution: m.map_attribution({ year: String(year) }),
-				maxZoom: 15
-			}).addTo(map);
+			tiles = L.tileLayer(tileUrl(year), { maxZoom: 15 }).addTo(map);
+			onScreen(year);
 			// the areas lie under the circles, whatever is drawn first
 			map.createPane('areas').style.zIndex = '350';
 			shapes = L.layerGroup().addTo(map);
@@ -177,13 +183,75 @@
 		shownYear = now;
 		// a new layer instead of setUrl: on a zoom between two steps (zoomSnap) Leaflet redraws a layer with that
 		// zoom unrounded, and asks for tiles that do not exist (…/8.25/…)
-		tiles.remove();
-		tiles = leaflet!
-			.tileLayer(tileUrl(now), {
-				attribution: m.map_attribution({ year: String(now) }),
-				maxZoom: 15
-			})
-			.addTo(map);
+		// #93: the new layer loads unseen over the old one, which stays until the new tiles are there. A year that
+		// is passed before its tiles came is dropped; the map on screen is never empty.
+		backdrop(now);
+	});
+
+	let arrived = 0; // tiles of the layer that is loading
+	let queued: number | undefined;
+	function backdrop(of: number) {
+		if (!leaflet || !map) return;
+		if (coming) {
+			// ... unless most of it is there already: then it is shown first, and the year asked for follows.
+			// (On a slow connection a run would otherwise drop every year half-way and never show a new map.)
+			const all = Object.keys((coming as unknown as { _tiles: object })._tiles ?? {}).length;
+			if (all > 0 && 2 * arrived >= all) {
+				queued = of;
+				return;
+			}
+			coming.remove();
+		}
+		queued = undefined;
+		arrived = 0;
+		const next = leaflet.tileLayer(tileUrl(of), { maxZoom: 15, opacity: 0 }).addTo(map);
+		coming = next;
+		next.on('tileload', () => {
+			if (coming === next) arrived++;
+		});
+		next.once('load', () => {
+			if (coming !== next) return;
+			next.setOpacity(1);
+			tiles?.remove();
+			tiles = next;
+			coming = undefined;
+			onScreen(of);
+			if (queued !== undefined && queued !== of) backdrop(queued);
+		});
+	}
+
+	// the source line names the year of the map that is on screen, not the one still loading
+	let credited: string | undefined;
+	function onScreen(of: number) {
+		if (!map) return;
+		if (credited) map.attributionControl.removeAttribution(credited);
+		credited = m.map_attribution({ year: String(of) });
+		map.attributionControl.addAttribution(credited);
+		background = of;
+		onbackground?.(of);
+	}
+
+	// #93: the tiles of the years to come, for the view on screen, fetched into the browser's cache
+	// (a plain set and list: nothing on the page depends on them)
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const fetched = new Set<string>();
+	const keep: HTMLImageElement[] = [];
+	$effect(() => {
+		const years = ahead ?? [];
+		void background; // again when the view on screen has its tiles
+		if (!leaflet || !tiles || years.length === 0) return;
+		const onMap = (tiles as unknown as { _tiles: Record<string, { coords: object }> })._tiles ?? {};
+		for (const of of years) {
+			for (const tile of Object.values(onMap)) {
+				const url = leaflet.Util.template(tileUrl(of), tile.coords);
+				if (fetched.has(url)) continue;
+				fetched.add(url);
+				const image = new Image();
+				image.src = url;
+				keep.push(image);
+				if (keep.length > 400) keep.shift();
+			}
+		}
 	});
 
 	// streets of the chosen town: small red dots, and the view goes to where they are
@@ -267,6 +335,7 @@
 	data-testid="map"
 	data-zoom={zoom}
 	data-year={year}
+	data-background={background}
 	data-places={places.length}
 	data-streets={streets?.length ?? 0}
 	data-areas={areasShown}

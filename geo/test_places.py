@@ -5,6 +5,7 @@ import collections, contextlib, csv, io, sys, tempfile
 import build_places
 from build_places import Resolver, confidence, net_parts, by_network
 import build_streets
+import build_areas
 
 R = Resolver()
 
@@ -230,6 +231,46 @@ class Places(unittest.TestCase):
 
     def test_confidence(self):
         self.assertEqual([confidence(h) for h in ("name+canton", "name+volume", "unscharf+exchange")], ["high", "medium", "low"])
+
+
+class Areas(unittest.TestCase):
+    """The areas of the area codes (#89): municipalities of one code joined in today's borders."""
+    # four squares in a row, a..d, and one far away, e
+    SQ = lambda x, y: [[[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]]
+    BORDER = {1: SQ(0, 0), 2: SQ(1, 0), 3: SQ(2, 0), 4: SQ(3, 0), 5: SQ(9, 9)}
+
+    def test_two_neighbours_of_one_code_become_one_outline(self):
+        rings = build_areas.outline([1, 2], self.BORDER)
+        self.assertEqual(len(rings), 1)
+        # the line the two share is gone: six corners and the closing point, as [lat, lon]
+        self.assertEqual(len(rings[0]), 7)
+        self.assertEqual(rings[0][0], rings[0][-1])
+        self.assertNotIn([0.5, 1], rings[0])
+        self.assertEqual({tuple(p) for p in rings[0]}, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)})
+
+    def test_two_parts_that_do_not_touch_stay_two_lines(self):
+        self.assertEqual(len(build_areas.outline([1, 3], self.BORDER)), 2)
+
+    def test_a_municipality_alone_among_another_code_and_far_from_its_own_is_left_out(self):
+        near = build_areas.neighbours(self.BORDER)
+        # 2 lies between 1 and 3 of code A and carries code B, whose only other municipality is far away
+        code = {1: "A", 2: "B", 3: "A", 5: "B"}
+        self.assertEqual(list(build_areas.alone(code, self.BORDER, near)), [2])
+        # with a neighbour of its own code it stays
+        self.assertEqual(build_areas.alone({1: "A", 2: "B", 3: "B", 4: "A", 5: "B"}, self.BORDER, near), {})
+
+    def test_codes_that_touch_get_different_colours(self):
+        near = build_areas.neighbours(self.BORDER)
+        code = {1: "A", 2: "B", 3: "C", 4: "A"}
+        c = build_areas.colours({"A", "B", "C"}, code, near)
+        self.assertNotEqual(c["A"], c["B"]); self.assertNotEqual(c["B"], c["C"])
+
+    def test_the_border_file_has_every_municipality_once_and_closed_lines(self):
+        border = build_areas.borders()
+        self.assertGreater(len(border), 2000)
+        self.assertTrue(all(ring[0] == ring[-1] and len(ring) >= 4 for rings in border.values() for ring in rings))
+        # Bern and Köniz are neighbours
+        self.assertIn(355, build_areas.neighbours(border)[351])
 
 
 class Streets(unittest.TestCase):

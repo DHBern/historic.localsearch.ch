@@ -144,6 +144,16 @@ export const municipalities = pgTable('municipalities', {
 	lon: real().notNull()
 });
 
+/** The area of an area code of 1938–1950 in today's municipal borders, filled by geo/build_areas.sh (#89). */
+export const codeAreas = pgTable('code_areas', {
+	code: text().primaryKey(),
+	place: text().notNull(),
+	municipalities: integer().notNull(),
+	entries: integer().notNull(),
+	colour: integer().notNull(),
+	rings: text().notNull()
+});
+
 /** Where a locality string of a volume is: filled by geo/build.sh after every import (#43). */
 export const places = pgTable(
 	'places',

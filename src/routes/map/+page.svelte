@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '#lib/paraglide/messages.js';
 	import { localizeHref } from '#lib/paraglide/runtime.js';
-	import ResultMap, { type MapPlace } from '#lib/ResultMap.svelte';
+	import ResultMap, { type MapArea, type MapPlace } from '#lib/ResultMap.svelte';
 	import { formatNumber } from '#lib/search.ts';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
@@ -86,6 +86,26 @@
 			if (picked?.bfs === bfs) picked = undefined;
 		}
 	}
+
+	// The areas of the area codes (#89): the books print the code from 1938, so the layer is offered from then on.
+	const AREAS_FROM = 1938;
+	let areasOn = $state(false);
+	let areaData = $state<{ areas: MapArea[]; municipalities: number; covered: number }>();
+	let areasFailed = $state(false);
+	async function toggleAreas(on: boolean) {
+		areasOn = on;
+		areasFailed = false;
+		if (!on || areaData) return;
+		try {
+			const response = await fetch(`${localizeHref('/map/data')}?areas=1`);
+			if (!response.ok) throw new Error(String(response.status));
+			areaData = await response.json();
+		} catch {
+			areasFailed = true;
+			areasOn = false;
+		}
+	}
+	const areasNow = $derived(areasOn && year >= AREAS_FROM ? areaData?.areas : undefined);
 
 	onMount(() => {
 		const asked = Number(new URLSearchParams(location.search).get('year'));
@@ -213,6 +233,36 @@
 			<p class="py-2" role="alert" data-testid="map-error">{m.netmap_unavailable()}</p>
 		{/if}
 
+		<div class="py-2" data-testid="areas">
+			<label class:off={year < AREAS_FROM}>
+				<input
+					type="checkbox"
+					data-testid="areas-toggle"
+					checked={areasOn}
+					disabled={year < AREAS_FROM}
+					onchange={(event) => toggleAreas(event.currentTarget.checked)}
+				/>
+				{m.areas_toggle()}
+			</label>
+			{#if year < AREAS_FROM}
+				<span class="text-sm" data-testid="areas-early">{m.areas_early()}</span>
+			{:else if areasFailed}
+				<span class="text-sm" role="alert">{m.netmap_unavailable()}</span>
+			{:else if areasOn && areaData}
+				<p class="max-w-prose text-sm" data-testid="areas-note">
+					{m.areas_note({
+						codes: String(areaData.areas.length),
+						covered: formatNumber(areaData.covered),
+						municipalities: formatNumber(areaData.municipalities)
+					})}
+					{m.areas_source()}
+					<a href="https://geo.ld.admin.ch/data/generalizedBordersG1:municipalities" rel="external">
+						geo.ld.admin.ch
+					</a>.
+				</p>
+			{/if}
+		</div>
+
 		<div data-testid="netmap" data-shown={shown}>
 			<ResultMap
 				{places}
@@ -221,6 +271,7 @@
 				keepView
 				unit="entries"
 				selected={picked?.bfs}
+				areas={areasNow}
 				onpick={pick}
 			/>
 		</div>
@@ -335,6 +386,9 @@
 		border-radius: 9999px;
 		font-size: 1.25rem;
 		line-height: 1;
+	}
+	label.off {
+		opacity: 0.5;
 	}
 	.round:disabled {
 		opacity: 0.35;

@@ -234,3 +234,53 @@ test('the numbers of the map can be downloaded: all years, the municipalities, o
 		expect((await request.get(`/map/export${bad}`)).status()).toBe(400);
 	}
 });
+
+test('the network groups of 1938–1950 can be shown as areas, with the source of the borders (#89)', async ({
+	page,
+	request
+}) => {
+	await openMap(page, '?year=1920');
+	// before 1938 the books print no area code: the switch is off and says why
+	await expect(page.getByTestId('areas-toggle')).toBeDisabled();
+	await expect(page.getByTestId('areas-early')).toContainText('erst ab 1938');
+
+	await openMap(page, '?year=1940');
+	const map = page.getByTestId('map');
+	await expect(map).toHaveAttribute('data-areas', '0');
+	await page.getByTestId('areas-toggle').check();
+	// the fixture has one municipality with a code: Genève, 022
+	await expect(map).toHaveAttribute('data-areas', '1');
+	await expect(map.locator('.leaflet-areas-pane path')).toHaveCount(1);
+	const note = page.getByTestId('areas-note');
+	await expect(note).toContainText('1 Netzgruppen');
+	await expect(note).toContainText('in den heutigen Gemeindegrenzen');
+	await expect(note).toContainText('Bundesamt für Statistik (BFS)');
+	await expect(note).toContainText('Open Data');
+	await expect(note.getByRole('link')).toHaveAttribute(
+		'href',
+		'https://geo.ld.admin.ch/data/generalizedBordersG1:municipalities'
+	);
+	await expect(map.locator('.leaflet-control-attribution')).toContainText('Gemeindegrenzen: BFS');
+	// the areas lie under the circles
+	const order = await map.evaluate((node) => {
+		const z = (name: string) =>
+			Number(getComputedStyle(node.querySelector(`.leaflet-${name}-pane`)!).zIndex);
+		return z('areas') < z('overlay');
+	});
+	expect(order).toBe(true);
+	// off again: the areas and their source line go
+	await page.getByTestId('areas-toggle').uncheck();
+	await expect(map).toHaveAttribute('data-areas', '0');
+	await expect(map.locator('.leaflet-control-attribution')).not.toContainText('Gemeindegrenzen');
+
+	const data = await (await request.get('/map/data?areas=1')).json();
+	expect(data.areas).toHaveLength(1);
+	expect(data.areas[0]).toMatchObject({ code: '022', place: 'Genève', municipalities: 1 });
+	// closed lines of [lat, lon] in Genève
+	const ring = data.areas[0].rings[0];
+	expect(ring[0]).toEqual(ring[ring.length - 1]);
+	expect(ring[0][0]).toBeCloseTo(46.2, 0);
+	expect(ring[0][1]).toBeCloseTo(6.1, 0);
+	expect(data.covered).toBe(1);
+	expect((await request.get('/map/data?areas=1&year=1940')).status()).toBe(400);
+});

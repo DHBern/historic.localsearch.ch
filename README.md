@@ -60,6 +60,7 @@ scripts replace the whole content and can be run again at any time.
 | `books`, `book_files`                                                             | the limit of a search to a book (#50)                                    | `psql -v ON_ERROR_STOP=1 -f db/books.sql`, after `db/volumes.sql`               |
 | `place_codes`, `code_years`                                                       | the limit of a search to an area code (#50)                              | `psql -v ON_ERROR_STOP=1 -f db/area_codes.sql`, after `geo/build.sh`            |
 | `place_year`, `municipalities`                                                    | the map of the network per year (`/map`, #6)                             | `psql -v ON_ERROR_STOP=1 -f db/place_year.sql`, after `geo/build.sh`            |
+| `code_areas`                                                                      | the network groups of 1938–1950 as areas on `/map` (#89)                 | `geo/build_areas.sh`, after `db/area_codes.sql`                                 |
 | `places`                                                                          | the map of search results (epic #42)                                     | `geo/build.sh`                                                                  |
 | `streets`                                                                         | street points on that map, for the towns in `geo/street_towns.txt` (#46) | `geo/build.sh` (same run)                                                       |
 | columns `title`, `kind`, `alliance` of `records`, for volumes in the old format   | the field search (wife's family name, second lines)                      | `psql -f db/subscriber_info.sql`, volume by volume on production (see the file) |
@@ -78,6 +79,12 @@ swisstopo). `geo/ref/streets_official.csv` holds the streets of the listed towns
 the directory and run `python3 geo/ref_streets.py <file>`, then `geo/build.sh`. French street fields
 ("av. Gare 12", "bd Gges-Favon", "Maupas") are matched by their own rules; a town counts as French when most of
 its streets are a Rue, Chemin or Avenue.
+
+The areas of the network groups use the generalised municipal borders ("Generalisierte Gemeindegrenzen G1", state 2026) of the Federal Statistical Office (source: Bundesamt für Statistik BFS; open data). They are read once from the
+linked data service of the federal geodata infrastructure (`https://geo.ld.admin.ch/query`, dataset
+`https://geo.ld.admin.ch/data/generalizedBordersG1:municipalities`) by `python3 geo/ref_borders.py` and kept in
+`geo/ref/borders_g1.tsv`; the site never asks the service. The page names the source under the map and in the
+map's attribution line when the areas are shown.
 
 The occupation register is `occ/register.tsv`: one row per normalised occupation or trade, with one of 16 coarse
 classes, its name in German, French and Italian, and a pattern of stems and abbreviations. `occ/register.py` matches

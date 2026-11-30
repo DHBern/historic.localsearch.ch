@@ -19,6 +19,8 @@ How a place is found (column method), and how far to trust it (column confidence
   exchange, at most NEAR_KM away), abkürzung ("Langnau i. E.")                                        high
   exchange-only (hamlet unknown, shown at its exchange), bei-only ("Papiermühle b. Bern": hamlet unknown,
   shown at the town it lies near, #72), name+volume (homonym decided by the volume),
+  name+book (#91: a name the volume had decided, taken back because the area codes printed with its entries
+  point to another place of the name; the entries without a code follow the coded ones of the same book),
   namensanfang ("Cheseaux" -> Cheseaux-sur-Lausanne), weiler (a settlement below the postal localities,
   from ref/hamlets.csv, if it is the only one of its name: "Kronbühl", "Räterschen"; #27)            medium
   unscharf (similar spelling, for misreadings; with an exchange at most FUZZY_KM away),
@@ -110,7 +112,7 @@ LEAD = 3.0        # among several places of one name: the largest wins if it is 
 
 def confidence(how):
     if how.startswith("unscharf"): return "low"
-    if how in ("exchange-only", "bei-only", "name+volume", "name+code", "name+size") or how.startswith(("namensanfang", "weiler")): return "medium"
+    if how in ("exchange-only", "bei-only", "name+volume", "name+code", "name+size", "name+book") or how.startswith(("namensanfang", "weiler")): return "medium"
     return "high"
 
 
@@ -131,22 +133,47 @@ def median(pairs):
         if acc >= half: return v
 
 
+FAR_KM = 30       # a place this far from where the area code of its entries lies is doubted
+BOOK_SHARE = 0.9  # the coded entries of a name in a book that must point to one place for it to hold the others too
+
+
+def book(f):
+    """The volumes of one region: "P-260-1_3" for 3/1934 and 3b/1948, "P-260-1_Bern" for Bern 1898."""
+    return re.sub(r"^(P-260-1_\d)[ab]?_\d{4}$|_\d{4}(?:_\d)?$", r"\1", f)
+
+
 def by_network(R, counts_net, final, first, out, weight):
-    """#71: the keys that stay ambiguous, decided per network of the entry. Returns a report."""
+    """#71: the keys that stay ambiguous, decided per network of the entry. Returns a report and the keys it took over.
+
+    #91: also the keys the volume had decided (name+volume), where the area codes printed with the entries point to
+    another place of the name: "Wil" in the volume of eastern Switzerland went to the canton with the most entries,
+    Zürich, but its entries carry 073, the code of Wil SG. Such a name is decided anew for the whole book."""
     placed = {(loc, f): cand for loc, f, y, c, cand, how in final if cand and confidence(how) == "high"}
     amb = {(loc, f): first[loc][2] for loc, f, y, c, cand, how in final if how == "ambiguous" and len(first[loc][2]) > 1}
-    pts = collections.defaultdict(list); todo = []          # (volume or "", code) -> [(lat, lon, entries)]
+    vol = {(loc, f): cand for loc, f, y, c, cand, how in final if how == "name+volume" and len(first[loc][2]) > 1}
+    # ... and a name with one place only, far from its code, where a longer name of the register lies at the code:
+    # "Hasle" is Hasle in the Entlebuch, but with 034 it is Hasle bei Burgdorf
+    one = {(loc, f): cand for loc, f, y, c, cand, how in final if cand and how in ("name", "namensanfang")}
+    longer = {}
+    def others(loc):
+        if loc not in longer:
+            by = {}
+            for a in R.wider(title(loc))[0]: by.setdefault(a["bfs_today"].split(";")[0], a)
+            longer[loc] = list(by.values())
+        return longer[loc]
+    pts = collections.defaultdict(list); lines = []         # (volume or "", code) -> [(lat, lon, entries)]
     for l in open(counts_net, encoding="utf-8"):
         loc, f, net, c = l.rstrip("\n").split("\t"); c = int(c)
         canton, code, words = net_parts(net.replace("\\\\", "\\"))
-        if (loc, f) in amb: todo.append((loc, f, net, c, canton, code, words))
-        elif code and (loc, f) in placed:
+        if (loc, f) in amb or (loc, f) in vol or (loc, f) in one: lines.append((loc, f, net, c, canton, code, words))
+        if code and (loc, f) in placed:
             p = placed[(loc, f)]
             for k in ((f, code), ("", code)): pts[k].append((p["lat"], p["lon"], c))
     centre = {k: (median([(a, w) for a, b, w in v]), median([(b, w) for a, b, w in v]))
               for k, v in pts.items() if sum(w for a, b, w in v) >= CODE_MIN}
     rep = collections.Counter(); rows = []; left = []
     bfs = lambda cand: cand["bfs_today"].split(";")[0]
+    name_book = lambda loc, f: (key(title(loc)), book(f))
 
     def add(loc, f, net, cand, how, c):
         rep["placed"] += c; rep["method " + how] += c
@@ -158,6 +185,28 @@ def by_network(R, counts_net, final, first, out, weight):
         d = sorted((dist_km(a, point), i) for i, a in enumerate(alts))
         if d[0][0] <= lim and (len(d) == 1 or (d[1][0] >= 2 * d[0][0] and d[1][0] - d[0][0] >= FUZZY_KM)): return alts[d[0][1]]
 
+    # #91: the names of a book whose coded entries say another place than the volume did
+    against = collections.Counter()
+    for loc, f, net, c, canton, code, words in lines:
+        if (loc, f) in vol and code:
+            point = centre.get((f, code)) or centre.get(("", code))
+            says = nearest(first[loc][2], point) if point else None
+            if says and bfs(says) != bfs(vol[(loc, f)]): against[name_book(loc, f)] += c
+    contested = {k for k, c in against.items() if c >= CODE_MIN}
+    moved = {k for k in vol if name_book(*k) in contested}
+    for k in moved: amb[k] = first[k[0]][2]
+    against = collections.Counter()
+    for loc, f, net, c, canton, code, words in lines:
+        if (loc, f) in one and code:
+            point = centre.get((f, code)) or centre.get(("", code)); cand = one[(loc, f)]
+            if not point or dist_km(cand, point) <= FAR_KM or len(others(loc)) < 2: continue
+            says = nearest(others(loc), point, FUZZY_KM)
+            if says and bfs(says) != bfs(cand): against[name_book(loc, f)] += c
+    contested = {k for k, c in against.items() if c >= CODE_MIN}
+    for k in one:
+        if name_book(*k) in contested and len(others(k[0])) > 1: moved.add(k); amb[k] = others(k[0])
+    todo = [l for l in lines if (l[0], l[1]) in amb]
+    coded = collections.defaultdict(collections.Counter)    # (name, book) -> place -> entries decided by their code
     for loc, f, net, c, canton, code, words in todo:
         alts = amb[(loc, f)]; cand = None; how = ""
         if canton:
@@ -171,6 +220,7 @@ def by_network(R, counts_net, final, first, out, weight):
             # the register does not have every hamlet: only a candidate close to the exchange ("Niederwil", Cham)
             if ex: cand = nearest(alts, (ex["lat"], ex["lon"]), FUZZY_KM); how = "name+exchange"
         if not cand: left.append((loc, f, net, c, "canton" if canton else "code" if code else "words")); continue
+        if how == "name+code": coded[name_book(loc, f)][bfs(cand)] += c
         add(loc, f, net, cand, how, c)
     # The entries the network does not decide (most have none: the heading was read without its canton). The
     # entries that are decided say how many subscribers each place of the name has in a volume at most; a volume
@@ -180,7 +230,6 @@ def by_network(R, counts_net, final, first, out, weight):
     total = {(loc, f): c for loc, f, y, c, cand, how in final if (loc, f) in amb}
     for loc, f, net, c, *_ in todo: total[(loc, f)] -= c
     left += [(loc, f, "", c, "nothing") for (loc, f), c in total.items() if c > 0]
-    book = lambda f: re.sub(r"^(P-260-1_\d)[ab]?_\d{4}$|_\d{4}(?:_\d)?$", r"\1", f)   # the volumes of one region
     per = collections.Counter()                                           # (name, book, place, volume) -> entries
     for r in rows: per[(key(title(r[0])), book(r[1]), r[4], r[1])] += r[-1]
     most = collections.defaultdict(collections.Counter)                   # (name, book) -> place -> most entries
@@ -194,15 +243,22 @@ def by_network(R, counts_net, final, first, out, weight):
         # every other place of the name is known to be small, or lies outside the area of the volume
         small = lambda a: SIZE_LEAD * m[bfs(a)] <= u if bfs(a) in m else weight[f][a["canton"]] < REGION * tot
         # (not against a network that names another canton or code)
+        # #91: a name taken back from the volume. If the coded entries of the name in this book all but point to one
+        # place, the book holds that place, also in the entries and the years without a code.
+        cb = coded.get(name_book(loc, f), {}); top = max(cb, key=cb.get) if cb else None
+        held = next((a for a in alts if bfs(a) == top), None) if (loc, f) in moved and top \
+            and cb[top] >= CODE_MIN and cb[top] >= BOOK_SHARE * sum(cb.values()) else None
         if why == "nothing" and u >= SIZE_MIN and m.get(bfs(r[0]), 0) >= u / 2 and all(small(a) for a in r[1:]):
             add(loc, f, net, r[0], "name+size", c)
+        elif held and why in ("nothing", "words"): add(loc, f, net, held, "name+book", c)
         else: rep["open " + why] += c
-    rep["entries"] = sum(c for *_, c, _ in left) + rep["placed"] - rep["method name+size"]
+    rep["entries"] = sum(c for *_, c, _ in left) + rep["placed"] - rep["method name+size"] - rep["method name+book"]
+    rep["taken back from the volume"] = sum(c for loc, f, y, c, cand, how in final if (loc, f) in moved)
     with open(f"{out}/places_net_load.tsv", "w", encoding="utf-8") as fh:        # COPY text format; key columns as exported
         for r in rows: fh.write("\t".join(str(v) for v in r[:-1]) + "\n")
     with open(f"{out}/places_net.tsv", "w", encoding="utf-8") as fh:
         for r in rows: fh.write("\t".join(str(v) for v in r) + "\n")
-    return dict(rep)
+    return dict(rep), moved
 
 
 def unaccent(s):
@@ -493,6 +549,9 @@ def main():
                             one = R.pick(more, "namensanfang", title(loc))[0] if more else None
                             if one: c2, h2 = one, "namensanfang+volume"
             final.append((loc, f, y, k, c2, h2))
+    net, moved = by_network(R, sys.argv[3], final, first, out, weight) if len(sys.argv) > 3 else (None, set())
+    # (#91) what the area codes took back from the volume is no longer placed here: places_net has it per network
+    final = [(loc, f, y, c, None, "ambiguous") if (loc, f) in moved else (loc, f, y, c, cand, how) for loc, f, y, c, cand, how in final]
     rows = []
     for loc, f, y, c, cand, how in final:
         rep["keys"] += 1; rep["entries"] += c
@@ -512,7 +571,6 @@ def main():
         esc = lambda v: str(v).replace("\\", "\\\\").replace("\t", " ")
         for r in rows:
             if r[3]: f.write("\t".join(esc(r[i]) for i in (0, 1, 2, 3, 4, 5, 8, 9, 6, 7, 10, 11)) + "\n")
-    net = by_network(R, sys.argv[3], final, first, out, weight) if len(sys.argv) > 3 else None
     rep = dict(rep); rep["by_network"] = net; rep["by_decade"] = {d: dict(v) for d, v in sorted(bydec.items())}
     json.dump(rep, open(f"{out}/report.json", "w"), indent=1, ensure_ascii=False)
     E = rep["entries"]

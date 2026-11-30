@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getDb } from '#lib/server/db/index.ts';
-import { placeYear, volumes } from '#lib/server/db/schema.ts';
-import { asc, sql } from 'drizzle-orm';
+import { placeYear, volumeGaps, volumes } from '#lib/server/db/schema.ts';
+import { asc, eq, sql } from 'drizzle-orm';
 import { incompleteYears } from '#lib/coverage.ts';
 import pdfIds from '../search/pdfIds.json';
 
@@ -37,8 +37,17 @@ export const load: PageServerLoad = async () => {
 				.from(placeYear),
 			db.select().from(volumes)
 		]);
+		// volumes where entries are known to be missing (#29); an older database has no such table
+		const lost = await db
+			.selectDistinct({ file: volumeGaps.file })
+			.from(volumeGaps)
+			.where(eq(volumeGaps.kind, 'entries'))
+			.then(
+				(rows) => rows.map((row) => row.file),
+				() => []
+			);
 		if (years.length === 0) return { years: null, largest: 1, incomplete: [] };
-		return { years, largest, incomplete: incompleteYears(volumeRows, Object.keys(pdfIds)) };
+		return { years, largest, incomplete: incompleteYears(volumeRows, Object.keys(pdfIds), lost) };
 	} catch (e) {
 		console.error('network map failed', e);
 		return { years: null, largest: 1, incomplete: [] };

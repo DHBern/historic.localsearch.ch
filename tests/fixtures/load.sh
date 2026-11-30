@@ -22,7 +22,10 @@ psql -X -q -v ON_ERROR_STOP=1 -c "\\copy records (entityname1, entityname2, supp
 psql -X -q -v ON_ERROR_STOP=1 -c "\\copy records (entityname1, entityname2, supplement, street, locality, phonenumber, year, page, file, network, aggregatedcontent) from 'records_approx.tsv'"
 psql -X -q -v ON_ERROR_STOP=1 -f indexes.sql
 # the per-volume summary, with the same script production uses
-psql -X -q -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS volumes" -f ../../db/volumes.sql >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS volumes, volume_pages, volume_gaps, known_gaps" -f ../../db/volumes.sql >/dev/null
+# (#29) the fixture holds a few entries per volume, so most of its volumes have gaps nobody has looked at; one is
+# marked as lost entries and one as harmless, as db/known_gaps.sql does for the real volumes
+psql -X -q -v ON_ERROR_STOP=1 -c "UPDATE volume_gaps SET kind = 'entries', note = 'fixture' WHERE file = 'P-260-1_1_1947' AND first_page = 433" -c "UPDATE volume_gaps SET kind = 'other', note = 'fixture' WHERE file = 'P-260-1_1_1946' AND first_page = 378" >/dev/null
 # the books a search can be limited to (#50), from the volumes
 psql -X -q -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS books, book_files" -f ../../db/books.sql >/dev/null
 # title, second line and wife's family name of the older volumes, by the rules production uses (#58).

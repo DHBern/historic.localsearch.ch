@@ -10,6 +10,8 @@
 	const catalogue = pdfIds as Record<string, number>;
 
 	let volumes = $derived(data.volumes ?? []);
+	// the gaps inside a volume that are not known to be harmless (#29)
+	let gapsOf = $derived(Map.groupBy(data.gaps ?? [], (gap) => gap.file));
 	let entries = $derived(volumes.reduce((sum, volume) => sum + volume.entries, 0));
 	let updated = $derived(
 		volumes.length > 0
@@ -104,6 +106,19 @@
 							<td class="whitespace-nowrap text-right" class:low={share !== null && share < 80}>
 								{m.coverage_pages({ pages: formatNumber(volume.pages), span: formatNumber(span) })}
 								{#if share !== null}({share} %){/if}
+								{#each gapsOf.get(volume.file) ?? [] as gap (gap.firstPage)}
+									<span class="gap" data-testid="gap" data-kind={gap.kind ?? 'open'}>
+										{gap.kind === 'entries'
+											? m.coverage_gap_entries({
+													from: String(gap.firstPage),
+													to: String(gap.lastPage)
+												})
+											: m.coverage_gap_open({
+													from: String(gap.firstPage),
+													to: String(gap.lastPage)
+												})}
+									</span>
+								{/each}
 							</td>
 							<td class:low={volume.withFields === 0}>
 								{volume.withFields > 0 ? m.coverage_yes() : m.coverage_no()}
@@ -134,6 +149,12 @@
 	}
 	tbody tr {
 		border-top: 1px solid #ddd;
+	}
+	.gap {
+		display: block;
+		font-size: 0.85em;
+		white-space: normal;
+		background-color: #fdfd03;
 	}
 	/* a gap worth knowing about */
 	.low {

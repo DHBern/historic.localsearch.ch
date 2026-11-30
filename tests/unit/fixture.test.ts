@@ -53,6 +53,34 @@ describe('fixture database', () => {
 		expect(n).toBe(0);
 	});
 
+	it('has the pages and the gaps of the volumes, built by db/volumes.sql (#29)', async () => {
+		// one row per page with entries, with the number of entries on it
+		const [{ pages, entries }] =
+			await sql`select count(*)::int pages, sum(entries)::int entries from volume_pages`;
+		const [{ n }] =
+			await sql`select count(*)::int n from (select distinct file, page from records where page is not null) x`;
+		expect(pages).toBe(n);
+		expect(entries).toBe(3700);
+		// a gap is a run of pages without entries between two pages that have some
+		const gaps = await sql`
+			select g.file, g.first_page, g.last_page, g.pages,
+			       exists (select 1 from volume_pages p where p.file = g.file and p.page between g.first_page and g.last_page) inside,
+			       exists (select 1 from volume_pages p where p.file = g.file and p.page = g.first_page - 1) before,
+			       exists (select 1 from volume_pages p where p.file = g.file and p.page = g.last_page + 1) after
+			from volume_gaps g`;
+		expect(gaps.length).toBeGreaterThan(10);
+		for (const gap of gaps) {
+			expect(gap.pages).toBe(gap.last_page - gap.first_page + 1);
+			expect(gap.pages).toBeGreaterThanOrEqual(3);
+			expect([gap.inside, gap.before, gap.after]).toEqual([false, true, true]);
+		}
+		// the list of gaps looked at on the scans is loaded with it
+		const [known] =
+			await sql`select count(*)::int n, count(*) filter (where kind = 'entries')::int lost from known_gaps`;
+		expect(known.n).toBeGreaterThan(60);
+		expect(known.lost).toBeGreaterThan(0);
+	});
+
 	it('has the occupation register and the occupations of the entries', async () => {
 		const [{ n }] = await sql`select count(*)::int n from occupation_register`;
 		expect(n).toBeGreaterThan(100);

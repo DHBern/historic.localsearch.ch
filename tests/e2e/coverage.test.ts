@@ -33,3 +33,23 @@ test('the header leads to it, in the language of the page', async ({ page }) => 
 	await expect(page).toHaveURL(/\/en\/coverage$/);
 	await expect(page.getByRole('heading', { name: 'What can be searched?' })).toBeVisible();
 });
+
+test('a volume names the pages where entries are missing, and the gaps nobody has looked at (#29)', async ({
+	page
+}) => {
+	await page.goto('/coverage');
+	// marked in the fixture as lost entries
+	const lost = page.getByTestId('gap').filter({ hasText: '433–865' });
+	await expect(lost).toHaveCount(1);
+	await expect(lost).toHaveAttribute('data-kind', 'entries');
+	await expect(lost).toHaveText('Einträge fehlen: S. 433–865');
+	// it stands in the row of its volume
+	await expect(page.getByTestId('volume').filter({ has: lost })).toContainText('1947');
+	// marked as harmless (advertisements and the like): not shown
+	await expect(page.getByTestId('gap').filter({ hasText: '378–769' })).toHaveCount(0);
+	// not looked at
+	await expect(page.locator('[data-testid=gap][data-kind=open]').first()).toContainText(
+		'Seiten ohne Einträge, nicht geprüft: S.'
+	);
+	await expect(page.getByText('geprüft wurde das am Scan')).toBeVisible();
+});

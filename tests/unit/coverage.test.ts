@@ -74,6 +74,18 @@ describe('incomplete years (#6)', () => {
 		]);
 	});
 
+	it('names a year whose volume has lost entries, however many pages it has (#29)', () => {
+		const volumes = [
+			volume('P-260-1_2_1944', 1944, 97, 100),
+			volume('P-260-1_1_1930', 1930, 97, 100)
+		];
+		const catalogue = ['P-260-1_2_1944', 'P-260-1_1_1930'];
+		expect(incompleteYears(volumes, catalogue)).toEqual([]);
+		expect(incompleteYears(volumes, catalogue, ['P-260-1_2_1944'])).toEqual([
+			{ year: 1944, missing: [], gaps: ['2'], noFields: [] }
+		]);
+	});
+
 	it('leaves a whole year alone', () => {
 		expect(incompleteYears([volume('P-260-1_1_1930', 1930, 81, 100)], ['P-260-1_1_1930'])).toEqual(
 			[]

@@ -83,7 +83,7 @@ class Places(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(d + "/n.tsv", "w", encoding="utf-8") as f:
                 f.write("Reinach\tv\tAarg.\t3\nReinach\tv\tBld.\t2\nReinach\tv\t061\t3\nReinach\tv\t099\t1\nBasel\tv\t061\t40\n")
-            rep = by_network(R, d + "/n.tsv", final, first, d, collections.defaultdict(collections.Counter))
+            rep, _ = by_network(R, d + "/n.tsv", final, first, d, collections.defaultdict(collections.Counter))
             got = {l.split("\t")[2]: (l.split("\t")[6], l.split("\t")[11]) for l in open(d + "/places_net_load.tsv", encoding="utf-8")}
         self.assertEqual(got, {"Aarg.": ("AG", "name+canton"), "Bld.": ("BL", "name+canton"), "061": ("BL", "name+code")})
         self.assertEqual((rep["placed"], rep["open code"]), (8, 1))                      # an unknown code decides nothing
@@ -97,12 +97,59 @@ class Places(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(d + "/n.tsv", "w", encoding="utf-8") as f:
                 f.write("Teufen\tP-260-1_3_1946\tApp.\t400\nTeufen\tP-260-1_3_1946\tZch.\t20\n")
-            rep = by_network(R, d + "/n.tsv", final, first, d, weight)
+            rep, _ = by_network(R, d + "/n.tsv", final, first, d, weight)
             got = {(l.split("\t")[1][-4:], l.split("\t")[2]): (l.split("\t")[6], l.split("\t")[11]) for l in open(d + "/places_net_load.tsv", encoding="utf-8")}
         self.assertEqual(got[("1940", "")], ("AR", "name+size"))                         # 400 entries: not the hamlet of 20
         self.assertNotIn(("1941", ""), got)                                              # 10 entries could be either
         self.assertEqual(rep["method name+size"], 400)
         self.assertEqual(confidence("name+size"), "medium")
+
+    def test_the_area_code_takes_a_name_back_from_the_volume(self):                      # #91
+        R.resolve("Wil"); alts = list(R.alts)
+        zh = next(a for a in alts if a["canton"] == "ZH"); uzwil = R.resolve("Uzwil")[0]
+        first = {"Wil": (None, "ambiguous", alts), "Uzwil": (uzwil, "name", [])}
+        # the volume of eastern Switzerland had given "Wil" to the canton with the most entries, Zürich
+        final = [("Wil", "P-260-1_3_1946", 1946, 100, zh, "name+volume"), ("Wil", "P-260-1_3_1936", 1936, 50, zh, "name+volume"),
+                 ("Uzwil", "P-260-1_3_1946", 1946, 40, uzwil, "name")]
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/n.tsv", "w", encoding="utf-8") as f:
+                f.write("Wil\tP-260-1_3_1946\t073\t60\nUzwil\tP-260-1_3_1946\t073\t40\n")
+            rep, moved = by_network(R, d + "/n.tsv", final, first, d, collections.defaultdict(collections.Counter))
+            got = {(l.split("\t")[1][-4:], l.split("\t")[2]): (l.split("\t")[6], l.split("\t")[11]) for l in open(d + "/places_net_load.tsv", encoding="utf-8")}
+        # its entries carry the code of Uzwil: Wil SG, also where no code is printed and in the year before the codes
+        self.assertEqual(moved, {("Wil", "P-260-1_3_1946"), ("Wil", "P-260-1_3_1936")})
+        self.assertEqual(got[("1946", "073")], ("SG", "name+code"))
+        self.assertEqual(got[("1946", "")][0], "SG")
+        self.assertEqual(got[("1936", "")][0], "SG")
+        self.assertEqual(confidence("name+book"), "medium")
+
+    def test_too_few_coded_entries_leave_the_volume_its_choice(self):                    # #91
+        R.resolve("Wil"); alts = list(R.alts)
+        zh = next(a for a in alts if a["canton"] == "ZH"); uzwil = R.resolve("Uzwil")[0]
+        first = {"Wil": (None, "ambiguous", alts), "Uzwil": (uzwil, "name", [])}
+        final = [("Wil", "P-260-1_3_1946", 1946, 100, zh, "name+volume"), ("Uzwil", "P-260-1_3_1946", 1946, 40, uzwil, "name")]
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/n.tsv", "w", encoding="utf-8") as f:
+                f.write("Wil\tP-260-1_3_1946\t073\t5\nUzwil\tP-260-1_3_1946\t073\t40\n")
+            rep, moved = by_network(R, d + "/n.tsv", final, first, d, collections.defaultdict(collections.Counter))
+        self.assertEqual(moved, set())                                                   # five entries may be a misread code
+
+    def test_a_place_far_from_its_code_gives_way_to_the_longer_name_there(self):         # #91
+        hasle, how = R.resolve("Hasle"); burgdorf = R.resolve("Burgdorf")[0]; basel = R.resolve("Basel")[0]
+        self.assertEqual((hasle["canton"], how), ("LU", "name"))
+        first = {"Hasle": (hasle, "name", []), "Burgdorf": (burgdorf, "name", []), "Basel": (basel, "name", [])}
+        final = [("Hasle", "P-260-1_2_1946", 1946, 40, hasle, "name"), ("Burgdorf", "P-260-1_2_1946", 1946, 50, burgdorf, "name"),
+                 ("Basel", "P-260-1_2_1946", 1946, 90, basel, "name")]
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/n.tsv", "w", encoding="utf-8") as f:
+                f.write("Hasle\tP-260-1_2_1946\t034\t35\nBurgdorf\tP-260-1_2_1946\t034\t50\nBasel\tP-260-1_2_1946\t034\t40\n")
+            rep, moved = by_network(R, d + "/n.tsv", final, first, d, collections.defaultdict(collections.Counter))
+            got = {l.split("\t")[2]: (l.split("\t")[4], l.split("\t")[6], l.split("\t")[11]) for l in open(d + "/places_net_load.tsv", encoding="utf-8") if l.startswith("Hasle")}
+        # "Hasle" with the code of Burgdorf is Hasle bei Burgdorf; "Basel" with that code is a misread code, not another Basel
+        self.assertEqual(moved, {("Hasle", "P-260-1_2_1946")})
+        self.assertEqual(got["034"][1:], ("BE", "name+code"))
+        self.assertIn("Hasle", R.mun[got["034"][0]][0])
+        self.assertEqual(got[""][1:], ("BE", "name+book"))
 
     def test_names_decided_by_hand(self):                                                # #27, ref/printed_names.csv
         self.assertEqual(where("Schönbühl"), ("Urtenen-Schönbühl", "BE", "alias"))

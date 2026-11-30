@@ -75,10 +75,9 @@ describe('fixture database', () => {
 			expect([gap.inside, gap.before, gap.after]).toEqual([false, true, true]);
 		}
 		// the list of gaps looked at on the scans is loaded with it
-		const [known] =
-			await sql`select count(*)::int n, count(*) filter (where kind = 'entries')::int lost from known_gaps`;
+		// (the runs with lost entries were read again, #96: the list may hold none of that kind)
+		const [known] = await sql`select count(*)::int n from known_gaps`;
 		expect(known.n).toBeGreaterThan(60);
-		expect(known.lost).toBeGreaterThan(0);
 	});
 
 	it('has the occupation register and the occupations of the entries', async () => {

@@ -4,6 +4,7 @@
 --   other    the pages hold no entries: advertisements, notices, pages for notes, lists of area codes, tariffs,
 --            blank pages and dividers
 -- A gap that is not listed here, or whose pages changed after a new reading, counts as not looked at.
+-- The six runs of kind 'entries' found on 30.11.2026 were read again and imported the same day (#96); none is left.
 -- Looked at on 30.11.2026: the first and the last page of each run, and one in the middle of the runs longer than
 -- five pages. To add a run: look at the scans, then add a line.
 CREATE TABLE IF NOT EXISTS known_gaps (
@@ -26,16 +27,13 @@ INSERT INTO known_gaps (file, first_page, last_page, kind, note) VALUES
 	('P-260-1_1_1939', 344, 346, 'other', 'notices'),
 	('P-260-1_1_1939', 676, 678, 'other', 'notice, page for notes'),
 	('P-260-1_1_1940', 234, 236, 'other', 'notice, list of area codes'),
-	('P-260-1_1_1941', 166, 169, 'entries', 'Genève'),
 	('P-260-1_1_1941', 229, 232, 'other', 'advertisement, list of area codes'),
-	('P-260-1_1_1944', 465, 502, 'entries', 'La Chaux-de-Fonds to Delémont'),
 	('P-260-1_1_1946', 296, 298, 'other', 'drawings'),
 	('P-260-1_1_1947', 339, 342, 'other', 'notices, page for new subscribers'),
 	('P-260-1_1_1947', 1091, 1094, 'other', 'advertisement, page for new subscribers'),
 	('P-260-1_1_1949', 369, 372, 'other', 'advertisement, page for new subscribers'),
 	('P-260-1_1_1949', 594, 596, 'other', 'advertisement, page for new subscribers'),
 	('P-260-1_1_1950', 642, 644, 'other', 'advertisement, page for new subscribers'),
-	('P-260-1_1_1950', 933, 935, 'entries', 'Le Locle'),
 	('P-260-1_2_1929', 418, 420, 'other', 'advertisement, blank page'),
 	('P-260-1_2_1932', 288, 290, 'other', 'advertisements'),
 	('P-260-1_2_1935', 566, 568, 'other', 'advertisement, page for notes'),
@@ -50,7 +48,6 @@ INSERT INTO known_gaps (file, first_page, last_page, kind, note) VALUES
 	('P-260-1_2_1942', 239, 245, 'other', 'advertisement, page for new subscribers, list of area codes'),
 	('P-260-1_2_1943', 253, 255, 'other', 'explanation of the network group, list of area codes'),
 	('P-260-1_2_1943', 475, 477, 'other', 'page for new subscribers, list of area codes'),
-	('P-260-1_2_1944', 769, 812, 'entries', 'Escholzmatt to Grosshöchstetten'),
 	('P-260-1_2a_1911', 82, 84, 'other', 'blank pages'),
 	('P-260-1_2a_1912', 87, 91, 'other', 'blank pages'),
 	('P-260-1_2a_1947', 758, 761, 'other', 'advertisement, page for new subscribers'),
@@ -65,9 +62,7 @@ INSERT INTO known_gaps (file, first_page, last_page, kind, note) VALUES
 	('P-260-1_3_1938', 657, 659, 'other', 'notice, advertisement'),
 	('P-260-1_3_1939', 699, 701, 'other', 'advertisement, list of area codes'),
 	('P-260-1_3_1940', 649, 651, 'other', 'advertisement, list of area codes'),
-	('P-260-1_3_1941', 1167, 1209, 'entries', 'Zürich, Thécla to Wolf'),
 	('P-260-1_3_1946', 862, 864, 'other', 'drawing, advertisement'),
-	('P-260-1_3a_1950', 522, 524, 'entries', 'Zürich, Malergeschäft to Manser'),
 	('P-260-1_Aarau_1900', 28, 41, 'other', 'printer''s mark, lists of exchanges, tariffs'),
 	('P-260-1_Basel_1899_1', 114, 116, 'other', 'opening hours, coloured divider'),
 	('P-260-1_Basel_1900_1', 129, 132, 'other', 'opening hours, coloured divider'),

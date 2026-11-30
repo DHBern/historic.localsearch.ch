@@ -187,3 +187,50 @@ test('after a change of the year the map still asks for tiles that exist (whole 
 	const zooms = asked.map((url) => url.split('/3857/')[1].split('/')[0]);
 	expect(zooms.filter((zoom) => !/^\d+$/.test(zoom))).toEqual([]);
 });
+
+test('the numbers of the map can be downloaded: all years, the municipalities, one year as GeoJSON', async ({
+	page,
+	request
+}) => {
+	await openMap(page, '?year=1880');
+	await expect(page.getByTestId('export-year')).toHaveAttribute('href', '/map/export?year=1880');
+	await page.getByTestId('year-next').click();
+	await expect(page.getByTestId('export-year')).toHaveAttribute('href', '/map/export?year=1881');
+
+	const entries = await request.get('/map/export?table=entries');
+	expect(entries.headers()['content-type']).toContain('text/csv');
+	expect(entries.headers()['content-disposition']).toContain('entries-per-year.csv');
+	const lines = (await entries.text()).trim().split(/\r?\n/);
+	expect(lines[0]).toBe('year,bfs,municipality,canton,entries');
+	// the fixture holds the whole first book of Zürich
+	expect(lines).toContain('1880,261,Zürich,ZH,99');
+	// every year has its sum: the rows of a year add up to what the page says
+	const of1880 = lines.filter((line) => line.startsWith('1880,'));
+	expect(of1880.reduce((sum, line) => sum + Number(line.split(',').pop()), 0)).toBe(99);
+
+	const places = await request.get('/map/export?table=municipalities');
+	const placeLines = (await places.text()).trim().split(/\r?\n/);
+	expect(placeLines[0]).toBe('bfs,municipality,canton,lat,lon');
+	const zurich = placeLines.find((line) => line.startsWith('261,'))!.split(',');
+	expect(Number(zurich[3])).toBeCloseTo(47.37, 1);
+	expect(Number(zurich[4])).toBeCloseTo(8.54, 1);
+
+	const year = await request.get('/map/export?year=1880');
+	expect(year.headers()['content-type']).toContain('application/geo+json');
+	const geo = await year.json();
+	expect(geo.type).toBe('FeatureCollection');
+	expect(geo.features).toHaveLength(1);
+	expect(geo.features[0].properties).toEqual({
+		year: 1880,
+		bfs: 261,
+		municipality: 'Zürich',
+		canton: 'ZH',
+		entries: 99
+	});
+	// GeoJSON: longitude first
+	expect(geo.features[0].geometry.coordinates[0]).toBeCloseTo(8.54, 1);
+
+	for (const bad of ['', '?table=records', '?year=1700', '?year=1900&table=entries']) {
+		expect((await request.get(`/map/export${bad}`)).status()).toBe(400);
+	}
+});

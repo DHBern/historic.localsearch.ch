@@ -291,6 +291,23 @@
 				{/each}
 			</ul>
 		{/if}
+		<!-- the numbers behind the map as files (#6); the routes are the same in every language -->
+		<p class="pt-4" data-testid="export">
+			{m.netmap_export()}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a file of a server route, the same in every language -->
+			<a href="/map/export?table=entries" download data-testid="export-entries">
+				{m.netmap_export_entries()}
+			</a>,
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a file of a server route, the same in every language -->
+			<a href="/map/export?table=municipalities" download data-testid="export-places">
+				{m.netmap_export_places()}
+			</a>,
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a file of a server route, the same in every language -->
+			<a href="/map/export?year={year}" download data-testid="export-year">
+				{m.netmap_export_year({ year: String(year) })}
+			</a>.
+			<span class="block text-sm">{m.netmap_export_note()}</span>
+		</p>
 		<p class="py-2">
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref builds the path -->
 			<a href={localizeHref('/search')}>{m.netmap_to_search()}</a>

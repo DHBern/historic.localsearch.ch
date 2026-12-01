@@ -456,10 +456,13 @@
 		// at it), and not on the way back or forward, where the browser knows the place.
 		if (!search || fromMap || navigation.type === 'popstate') return;
 		await tick();
-		status?.scrollIntoView({
-			behavior: navigation.type === 'enter' ? 'instant' : 'smooth',
-			block: 'start'
-		});
+		const show = (behavior: 'smooth' | 'instant') =>
+			status?.scrollIntoView({ behavior, block: 'start' });
+		if (navigation.type !== 'enter') return show('smooth');
+		// a page opened at the address of a search: at once, and again when the fonts have set the height of the form
+		show('instant');
+		await document.fonts?.ready;
+		show('instant');
 	});
 </script>
 

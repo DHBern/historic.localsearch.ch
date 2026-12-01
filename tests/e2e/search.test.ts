@@ -227,6 +227,47 @@ test('the hits per year narrow the list with a click, and keep counting all year
 	await expect(page).not.toHaveURL(/[?&]year=/);
 });
 
+test('the hits per year are also drawn as bars, as high as their counts (#58)', async ({
+	page
+}) => {
+	await openSearch(page);
+	await page.locator('input[name=entityname1]').fill('Hodel');
+	await page.locator('input[name=entityname1]').press('Enter');
+	const years = page.getByTestId('years');
+	await expect(years).toBeVisible();
+	const counts = await years.locator('li').evaluateAll((items) =>
+		items.map((li) => ({
+			year: Number(li.querySelector('a')!.textContent),
+			n: Number(li.querySelector('span')!.textContent!.replace(/\D/g, ''))
+		}))
+	);
+	expect(counts.length).toBeGreaterThanOrEqual(5);
+	const chart = page.getByTestId('years-chart');
+	const bars = await chart.locator('rect').evaluateAll((rects) =>
+		rects.map((rect) => ({
+			x: Number(rect.getAttribute('x')),
+			height: Number(rect.getAttribute('height')),
+			label: rect.parentElement!.querySelector('title')!.textContent ?? ''
+		}))
+	);
+	expect(bars.length).toBe(counts.length);
+	// one bar per year with hits, placed by its year, and the highest bar is the year with most hits
+	const first = counts[0].year;
+	const top = Math.max(...counts.map((c) => c.n));
+	counts.forEach((c, i) => {
+		expect(bars[i].x).toBe((c.year - first) * 10 + 1);
+		expect(bars[i].label.startsWith(`${c.year}:`)).toBe(true);
+		expect(bars[i].height).toBeCloseTo(Math.max(4, (c.n / top) * 46), 3);
+	});
+	await expect(page.getByTestId('years-note')).toBeVisible();
+	// a bar narrows the list like the year in the list below
+	const at = counts.findIndex((c) => c.n === top);
+	const pick = counts[at];
+	await chart.locator('rect').nth(at).click();
+	await expect(page).toHaveURL(new RegExp(`[?&]year=${pick.year}\\b`));
+	await expect(page.getByTestId('hit-count')).toContainText(String(pick.n));
+});
+
 test('a search without a term says what is missing (#22)', async ({ page }) => {
 	await openSearch(page);
 	await page.locator('input[name=searchstring]').press('Enter');

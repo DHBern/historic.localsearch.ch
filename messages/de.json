@@ -73,6 +73,7 @@
 	"search_hits": "Treffer: {count}",
 	"search_hits_more": "Treffer: mehr als {count}",
 	"years_overview": "Treffer pro Jahr",
+	"years_chart_note": "Die Zahlen hängen auch davon ab, wie viele Einträge eines Jahres durchsuchbar sind; sie sind kein Mass für die Verbreitung.",
 	"year_only": "Nur {year}",
 	"year_only_remove": "Einschränkung auf {year} aufheben",
 	"pager_label": "Seiten der Trefferliste",

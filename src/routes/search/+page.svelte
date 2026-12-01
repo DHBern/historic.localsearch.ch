@@ -15,8 +15,9 @@
 	// #22: the search lives in the address of the page. The server answers it in `load` with one page of entries,
 	// the number of hits and the hits per year; the form only builds the address.
 	const search = $derived(data.search);
-	const answer = $derived(search && 'results' in search ? search : undefined);
-	type Entry = NonNullable<typeof answer>['results'][number];
+	type Answer = Extract<NonNullable<PageData['search']>, { results: unknown[] }>;
+	const answer = $derived(search && 'results' in search ? (search as Answer) : undefined);
+	type Entry = Answer['results'][number];
 	// the list on screen: under a heading per year when it is ordered by year, else one run of entries (#23)
 	const listSort = $derived(answer?.sort ?? 'year');
 	type Group = { year: number | null; entries: Entry[] };
@@ -89,7 +90,7 @@
 	/** The address of this search with some parts changed ('' removes one); always back to the first page unless `p` is given. */
 	function address(change: Record<string, string>) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read in one go
-		const query = new URLSearchParams(page.url.searchParams);
+		const query = new URLSearchParams(page.url.searchParams.toString());
 		query.delete('p');
 		for (const [name, value] of Object.entries(change)) {
 			if (value === '') query.delete(name);
@@ -219,7 +220,7 @@
 		return body;
 	}
 	/** What makes two addresses the same search: everything but the page and the narrowing of the list. */
-	const searchKey = (url: URL) =>
+	const searchKey = (url: { searchParams: Iterable<[string, string]> }) =>
 		[...url.searchParams]
 			.filter(([key]) => key !== 'p' && !NARROWING.includes(key))
 			.map(([key, value]) => `${key}=${value}`)
@@ -384,10 +385,7 @@
 		if (place?.bfs) void loadStreets(place.bfs);
 		stay = true;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref builds the path
-		await goto(address({ place: place?.bfs ? String(place.bfs) : '' }), {
-			noScroll: true,
-			keepFocus: true
-		});
+		await goto(address({ place: place?.bfs ? String(place.bfs) : '' }), { reset: false });
 	}
 
 	/** The form as an address: only what was filled in, so that a link to a search stays short. */
@@ -417,7 +415,7 @@
 		if (![...TEXT_FIELDS, 'occupation'].some((name) => asked.has(name)))
 			asked.set('searchstring', '');
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref builds the path
-		await goto(`${localizeHref('/search')}?${asked}`, { noScroll: true, keepFocus: true });
+		await goto(`${localizeHref('/search')}?${asked}`, { reset: false });
 	}
 
 	// after every change of the address: the form shows the search of the address, the map of another search is
@@ -765,7 +763,7 @@
 				<a
 					class="chip"
 					href={address({ year: '' })}
-					data-sveltekit-noscroll
+					data-sveltekit-reset="false"
 					data-testid="year-only"
 					aria-label={m.year_only_remove({ year: String(answer.year) })}
 				>
@@ -793,7 +791,7 @@
 							<!-- eslint-disable svelte/no-navigation-without-resolve -- localizeHref builds the path -->
 							<a
 								href={address({ year: answer.year === row.year ? '' : String(row.year) })}
-								data-sveltekit-noscroll
+								data-sveltekit-reset="false"
 								aria-current={answer.year === row.year ? 'true' : undefined}
 								data-testid="year-count"
 							>
@@ -1066,7 +1064,7 @@
 					<a
 						class="chip"
 						href={address({ p: pageNo > 2 ? String(pageNo - 1) : '' })}
-						data-sveltekit-noscroll
+						data-sveltekit-reset="false"
 						rel="prev"
 						data-testid="page-prev"
 					>
@@ -1082,7 +1080,7 @@
 					<a
 						class="chip"
 						href={address({ p: String(pageNo + 1) })}
-						data-sveltekit-noscroll
+						data-sveltekit-reset="false"
 						rel="next"
 						data-testid="page-next"
 					>

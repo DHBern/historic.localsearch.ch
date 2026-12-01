@@ -1,7 +1,5 @@
 // Search rules shared by the search action and its tests.
 
-/** A search returns at most this many entries, oldest first. */
-export const MAX_ROWS = 2500;
 /** A CSV export holds at most this many entries, oldest first (#28). */
 export const EXPORT_MAX = 100000;
 export const MIN_LENGTH = 2;
@@ -106,7 +104,9 @@ const FILE_PARTS: [field: string, label: string][] = [
 	['kind', 'art'],
 	['book', 'buch'],
 	['code', 'vorwahl'],
-	['place', 'gemeinde']
+	['place', 'gemeinde'],
+	// the one year the list is narrowed to (#22)
+	['year', 'jahr']
 ];
 
 /** "Zürich, Bahnhofstr." → "Zuerich-Bahnhofstr": letters and digits only, so that every system takes the name. */

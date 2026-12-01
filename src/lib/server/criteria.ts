@@ -46,6 +46,11 @@ const orders = {
 	]
 };
 export type SortOrder = keyof typeof orders;
+/**
+ * The table has no key (#21), and about 130 entries share year, volume and page. Paging needs every row at a fixed
+ * place, so the physical address of the row breaks the tie: it only changes when the row is written again.
+ */
+export const tieBreak = sql`${records}.ctid`;
 
 const termSchema = z.string().min(MIN_LENGTH).max(MAX_LENGTH);
 const yearSchema = z.number().int().min(FIRST_YEAR).max(LAST_YEAR);
@@ -78,8 +83,15 @@ function text(value: FormDataEntryValue | null): string {
 	return typeof value === 'string' ? value.trim() : '';
 }
 
-/** The conditions of a search from its form, or the error to send back. */
-export function criteria(formData: FormData, withPlace: boolean) {
+/** What a search is read from: the fields of a form, or the query string of the search page (#22). */
+export type Query = { get(name: string): FormDataEntryValue | null; has(name: string): boolean };
+
+/**
+ * The conditions of a search from its form or query string, or the error to send back. `withPlace`: the list as
+ * the reader narrowed it, to one municipality (a click on the map) and to one year (a click in the overview of
+ * the years, #22); `whereAllYears` is the same without the year.
+ */
+export function criteria(formData: Query, withPlace: boolean) {
 	const from = formData.has('from') ? Number(formData.get('from')) : FIRST_YEAR;
 	const to = formData.has('to') ? Number(formData.get('to')) : LAST_YEAR;
 	if (!yearSchema.safeParse(from).success || !yearSchema.safeParse(to).success) {
@@ -194,9 +206,28 @@ export function criteria(formData: FormData, withPlace: boolean) {
 				or exists (select 1 from ${placesNet} where ${placesNet.locality} = ${records.locality} and ${placesNet.file} = ${records.file} and ${placesNet.network} = ${networkKey} and ${placesNet.bfs} = ${bfs}))`
 		);
 	}
+	// one year of the result (#22): the overview of the years keeps counting all of them
+	const whereAllYears = where;
+	const only = text(formData.get('year'));
+	let year: number | undefined;
+	if (withPlace && only !== '') {
+		year = Number(only);
+		if (!/^\d{4}$/.test(only) || year < from || year > to)
+			return { error: 'invalid_years' as const };
+		where = and(where, eq(records.year, year));
+	}
 	// how near a hit is to what was typed: every field must match, so the weakest one counts
 	const similarity = approx
 		? sql<number>`least(${sql.join(scores, sql`, `)})`.mapWith(Number)
 		: undefined;
-	return { where, searchString, approx, similarity, order, sort: sort as SortOrder };
+	return {
+		where,
+		whereAllYears,
+		year,
+		searchString,
+		approx,
+		similarity,
+		order,
+		sort: sort as SortOrder
+	};
 }

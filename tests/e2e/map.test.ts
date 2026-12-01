@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { openSearch } from './helpers.ts';
+import { openSearch, searchData } from './helpers.ts';
 
 // The counts per municipality behind the map (#44), against the fixture database.
 
@@ -71,11 +71,9 @@ test('a name that a volume holds twice is placed by the network of the entry (#7
 	) as Record<string, number>[];
 	expect(circles.map((circle) => values[circle.n])).toEqual([3, 3]);
 	// a click on the circle in Baselland narrows the list to these three
-	const response = await request.post('/search?/search', {
-		form: { locality: 'Reinach', from: '1946', to: '1946', place: '2773' },
-		headers: { 'x-sveltekit-action': 'true', origin: 'http://localhost:4173' }
-	});
-	const body = String((await response.json()).data);
+	const body = JSON.stringify(
+		await searchData(request, { locality: 'Reinach', from: '1946', to: '1946', place: '2773' })
+	);
 	expect(body).toContain('Stephani');
 	expect(body).not.toContain('Giger');
 });
@@ -96,11 +94,9 @@ test('entries without a network go to the far larger place of the name (#71)', a
 	expect(values[map.total]).toBe(20);
 	expect(values[map.shown]).toBe(20);
 	// the click on the circle finds them too (municipality 3024, Teufen AR)
-	const response = await request.post('/search?/search', {
-		form: { locality: 'Teufen', from: '1940', to: '1946', place: '3024' },
-		headers: { 'x-sveltekit-action': 'true', origin: 'http://localhost:4173' }
-	});
-	const body = String((await response.json()).data);
+	const body = JSON.stringify(
+		await searchData(request, { locality: 'Teufen', from: '1940', to: '1946', place: '3024' })
+	);
 	expect(body).toContain('Zellweger');
 	expect(body).not.toContain('Zuberbühler');
 });

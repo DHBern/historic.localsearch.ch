@@ -1,24 +1,28 @@
 <script lang="ts">
 	import * as m from '#lib/paraglide/messages.js';
-	import { deserialize, enhance } from '$app/forms';
+	import { deserialize } from '$app/forms';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { navigating, page } from '$app/state';
 	import { getLocale, localizeHref } from '#lib/paraglide/runtime.js';
 	import ResultMap, { type MapPlace, type MapStreet } from '#lib/ResultMap.svelte';
 	import typewriter from '#lib/typewriter.ts';
-	import type { PageData, ActionData } from './$types';
+	import type { PageData } from './$types';
 	import pdfIds from './pdfIds.json';
 	import { EXPORT_MAX, exportFileName, formatNumber, scanId } from '#lib/search.ts';
 	import { onMount, tick } from 'svelte';
 
-	let { data, form }: { data: PageData; form: ActionData } = $props();
-	let showresults = $state(20);
-	// (`similarity` only comes with an approximate search)
-	type Entry = NonNullable<NonNullable<ActionData>['results']>[number] & { similarity?: number };
+	let { data }: { data: PageData } = $props();
+	// #22: the search lives in the address of the page. The server answers it in `load` with one page of entries,
+	// the number of hits and the hits per year; the form only builds the address.
+	const search = $derived(data.search);
+	const answer = $derived(search && 'results' in search ? search : undefined);
+	type Entry = NonNullable<typeof answer>['results'][number];
 	// the list on screen: under a heading per year when it is ordered by year, else one run of entries (#23)
-	const listSort = $derived(form?.sort ?? 'year');
+	const listSort = $derived(answer?.sort ?? 'year');
 	type Group = { year: number | null; entries: Entry[] };
 	let visibleResults = $derived.by((): Group[] => {
 		const groups: Group[] = [];
-		const displayItems: Entry[] = form?.results?.slice(0, showresults) ?? [];
+		const displayItems: Entry[] = answer?.results ?? [];
 		if (listSort !== 'year')
 			return displayItems.length ? [{ year: null, entries: displayItems }] : [];
 		displayItems.forEach((entry) => {
@@ -29,21 +33,35 @@
 		});
 		return groups;
 	});
+	// what stands in the form: from the address, so that a link, a reload, the back button and the language switch
+	// show the search they belong to
+	const TEXT_FIELDS = [
+		'searchstring',
+		'entityname1',
+		'entityname2',
+		'supplement',
+		'street',
+		'locality',
+		'phonenumber',
+		'alliance'
+	] as const;
+	const first = page.url.searchParams;
+	const fields = $state<Record<string, string>>(
+		Object.fromEntries(TEXT_FIELDS.map((name) => [name, first.get(name) ?? '']))
+	);
+	let mode = $state(first.get('mode') ?? 'exact');
+	let sort = $state(first.get('sort') ?? 'year');
+	let kind = $state(first.get('kind') ?? '');
+	let code = $state(first.get('code') ?? '');
+	let nosub = $state(first.get('nosub') === 'on');
 	const resetFullText = () => {
-		if (textfields?.searchstring) {
-			textfields.searchstring.value = '';
-		}
+		fields.searchstring = '';
 	};
 	const resetTopical = () => {
 		occupationText = '';
 		occupationUnknown = false;
-		Object.values(textfields).forEach((field) => {
-			if (field && field.name !== 'searchstring') {
-				field.value = '';
-			}
-		});
+		for (const name of TEXT_FIELDS) if (name !== 'searchstring') fields[name] = '';
 	};
-	const textfields = $state<Record<string, HTMLInputElement | undefined>>({});
 	// the years from 1938 on that can be searched by field, as a sentence part: "1938, 1939, 1940 (partly), …"
 	const fieldYears = $derived.by(() => {
 		const years = data.fieldYears;
@@ -55,19 +73,32 @@
 			)
 			.join(', ');
 	});
-	const fromToFields = $state<string[]>(['1880', '1950']);
+	const fromToFields = $state<string[]>([first.get('from') || '1880', first.get('to') || '1950']);
 	const from = $derived(Number(fromToFields[0]));
 	const to = $derived(Number(fromToFields[1]));
-	let loading = $state(false);
+	const loading = $derived(navigating.to !== null);
 
-	const STEP = 20;
-	const loaded = $derived(form?.results?.length ?? 0);
-	// the server returns at most 2,500 entries; `total` is the number of all hits (null: unknown)
-	const total = $derived(form?.total === undefined ? loaded : form.total);
-	const truncated = $derived(total === null || total > loaded);
-	const lastYear = $derived(form?.results?.at(-1)?.year);
+	const loaded = $derived(answer?.results.length ?? 0);
+	// `total` is the number of all hits of the list (null: counting took too long)
+	const total = $derived(answer?.total ?? null);
+	const pageNo = $derived(answer?.page ?? 1);
+	const firstShown = $derived(((answer?.page ?? 1) - 1) * (answer?.pageSize ?? 20));
+	const pages = $derived(
+		total === null || !answer ? null : Math.max(1, Math.ceil(total / answer.pageSize))
+	);
+	/** The address of this search with some parts changed ('' removes one); always back to the first page unless `p` is given. */
+	function address(change: Record<string, string>) {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read in one go
+		const query = new URLSearchParams(page.url.searchParams);
+		query.delete('p');
+		for (const [name, value] of Object.entries(change)) {
+			if (value === '') query.delete(name);
+			else query.set(name, value);
+		}
+		return `${localizeHref('/search')}?${query}`;
+	}
 	const errorText = $derived.by(() => {
-		switch (form?.error) {
+		switch (search && 'error' in search ? search.error : undefined) {
 			case undefined:
 				return undefined;
 			case 'too_short':
@@ -100,6 +131,11 @@
 		new Map((data.occupations ?? []).map((o) => [occupationName(o).toLowerCase(), o.id]))
 	);
 	let occupationText = $state('');
+	const occupationOf = (id: string | null) => {
+		const o = id ? (data.occupations ?? []).find((o) => o.id === id) : undefined;
+		return o ? occupationName(o) : '';
+	};
+	occupationText = occupationOf(first.get('occupation'));
 	let occupationUnknown = $state(false);
 	const occupationId = $derived(occupationByName.get(occupationText.trim().toLowerCase()) ?? '');
 	// the books a search can be limited to (#50): one per network until 1910, the regional volumes from 1911
@@ -122,6 +158,11 @@
 		new Map((data.books ?? []).map((b) => [bookLabel(b).toLowerCase(), b.book]))
 	);
 	let bookText = $state('');
+	const bookOf = (id: string | null) => {
+		const b = id ? (data.books ?? []).find((b) => b.book === id) : undefined;
+		return b ? bookLabel(b) : '';
+	};
+	bookText = bookOf(first.get('book'));
 	let bookUnknown = $state(false);
 	let bookInfoOpen = $state(false);
 	const bookId = $derived(bookByLabel.get(bookText.trim().toLowerCase()) ?? '');
@@ -166,7 +207,24 @@
 		unresolved: number;
 	};
 	let formElement = $state<HTMLFormElement>();
-	let lastQuery: FormData | undefined; // the search the list on screen answers
+	// the search the list on screen answers, as the map, the street counts and the export are asked for it:
+	// without the page of the list; `narrowed` keeps the municipality and the year the list is limited to
+	const NARROWING = ['place', 'year'];
+	function query(narrowed: boolean) {
+		const body = new FormData();
+		for (const [key, value] of page.url.searchParams) {
+			if (key === 'p' || (!narrowed && NARROWING.includes(key))) continue;
+			body.append(key, value);
+		}
+		return body;
+	}
+	/** What makes two addresses the same search: everything but the page and the narrowing of the list. */
+	const searchKey = (url: URL) =>
+		[...url.searchParams]
+			.filter(([key]) => key !== 'p' && !NARROWING.includes(key))
+			.map(([key, value]) => `${key}=${value}`)
+			.sort()
+			.join('&');
 	let mapOpen = $state(false);
 	let mapLoading = $state(false);
 	let mapFailed = $state(false);
@@ -180,7 +238,8 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const yearMaps = new Map<number, MapData>();
 	let yearTimer: ReturnType<typeof setTimeout> | undefined;
-	const defaultMapYear = () => Math.min(1950, Math.max(1880, Number(lastQuery?.get('to')) || 1950));
+	const defaultMapYear = () =>
+		Math.min(1950, Math.max(1880, Number(page.url.searchParams.get('to')) || 1950));
 
 	function allYears() {
 		clearTimeout(yearTimer);
@@ -189,11 +248,10 @@
 	}
 
 	async function loadYear(year: number) {
-		if (!lastQuery) return;
+		if (!answer) return;
 		try {
 			if (!yearMaps.has(year)) {
-				const body = new FormData();
-				for (const [key, value] of lastQuery) if (key !== 'place') body.append(key, value);
+				const body = query(false);
 				body.append('mapyear', String(year));
 				const response = await fetch('?/map', {
 					method: 'POST',
@@ -224,8 +282,9 @@
 		else yearTimer = setTimeout(() => void loadYear(year), 200);
 	}
 	// a click on a circle narrows the list to that municipality; the map keeps the whole result
-	let picked = $state<{ bfs: number; name: string }>();
-	let keepMap = false;
+	const picked = $derived(answer?.place ?? undefined);
+	// a navigation the reader started on the map: the page does not scroll away from it
+	let stay = false;
 	// the hits of the chosen municipality per street, for the towns that have street points (#46)
 	type StreetData = {
 		available: boolean;
@@ -236,12 +295,13 @@
 	};
 	let streetData = $state<StreetData>();
 
+	let streetsFor: number | undefined; // the municipality whose streets were asked for last
 	async function loadStreets(bfs: number) {
+		streetsFor = bfs;
 		streetData = undefined;
-		if (!lastQuery) return;
+		if (!answer) return;
 		try {
-			const body = new FormData();
-			for (const [key, value] of lastQuery) if (key !== 'place') body.append(key, value);
+			const body = query(false);
 			body.append('place', String(bfs));
 			const response = await fetch('?/streets', {
 				method: 'POST',
@@ -250,7 +310,7 @@
 			});
 			const result = deserialize(await response.text());
 			// only if the reader has not chosen another place in the meantime
-			if (result.type === 'success' && result.data?.streets && picked?.bfs === bfs) {
+			if (result.type === 'success' && result.data?.streets && streetsFor === bfs) {
 				streetData = result.data.streets as StreetData;
 			}
 		} catch {
@@ -260,12 +320,13 @@
 
 	async function openMap() {
 		mapOpen = true;
-		if (mapData || !lastQuery) return;
+		if (mapData || !answer) return;
+		// a municipality chosen before the page was loaded again: its streets belong to the map
+		if (picked && !streetData) void loadStreets(picked.bfs);
 		mapLoading = true;
 		mapFailed = false;
 		try {
-			const body = new FormData();
-			for (const [key, value] of lastQuery) if (key !== 'place') body.append(key, value);
+			const body = query(false);
 			const response = await fetch('?/map', {
 				method: 'POST',
 				body,
@@ -290,14 +351,15 @@
 	let exportFailed = $state(false);
 	let exportTruncated = $state(false);
 	async function exportCsv() {
-		if (!lastQuery || exporting) return;
+		if (!answer || exporting) return;
+		const asked = query(true);
 		exporting = true;
 		exportFailed = false;
 		exportTruncated = false;
 		try {
 			const response = await fetch(localizeHref('/search/export'), {
 				method: 'POST',
-				body: lastQuery
+				body: asked
 			});
 			if (!response.ok) throw new Error(String(response.status));
 			exportTruncated = response.headers.get('x-export-truncated') === '1';
@@ -305,7 +367,7 @@
 			link.href = URL.createObjectURL(await response.blob());
 			// the server names the file after the search and the time of the query
 			const named = /filename="([^"]+)"/.exec(response.headers.get('content-disposition') ?? '');
-			link.download = named ? named[1] : exportFileName(lastQuery, new Date());
+			link.download = named ? named[1] : exportFileName(asked, new Date());
 			document.body.append(link);
 			link.click();
 			link.remove();
@@ -317,53 +379,69 @@
 	}
 
 	async function pick(place: { bfs: number | null; name: string | null } | undefined) {
-		picked = place?.bfs ? { bfs: place.bfs, name: place.name ?? '' } : undefined;
 		streetData = undefined;
-		if (picked) void loadStreets(picked.bfs);
-		keepMap = true;
-		await tick(); // the hidden field takes the value
-		formElement?.requestSubmit();
+		streetsFor = undefined;
+		if (place?.bfs) void loadStreets(place.bfs);
+		stay = true;
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref builds the path
+		await goto(address({ place: place?.bfs ? String(place.bfs) : '' }), {
+			noScroll: true,
+			keepFocus: true
+		});
 	}
-</script>
 
-<svelte:head>
-	<title>{m.page_title_search()} – historic.localsearch</title>
-</svelte:head>
-
-<form
-	method="POST"
-	class="container mx-auto flex flex-col justify-center"
-	action="?/search"
-	data-bg-color="white"
-	data-ready={ready}
-	bind:this={formElement}
-	use:enhance={({ formData, cancel }) => {
+	/** The form as an address: only what was filled in, so that a link to a search stays short. */
+	const DEFAULTS: Record<string, string> = {
+		from: '1880',
+		to: '1950',
+		mode: 'exact',
+		sort: 'year'
+	};
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!formElement) return;
+		const formData = new FormData(formElement);
 		// a text in the occupation field that is not in the list: say so instead of searching without it
 		occupationUnknown = occupationText.trim() !== '' && occupationId === '';
-		if (occupationUnknown && String(formData.get('searchstring') ?? '').trim() === '') {
-			cancel();
-			return;
-		}
+		if (occupationUnknown && String(formData.get('searchstring') ?? '').trim() === '') return;
 		// the same for a book that is not in the list
 		bookUnknown = bookText.trim() !== '' && bookId === '';
-		if (bookUnknown) {
-			cancel();
-			return;
+		if (bookUnknown) return;
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read in one go
+		const asked = new URLSearchParams();
+		for (const [name, value] of formData) {
+			const text = typeof value === 'string' ? value.trim() : '';
+			if (text !== '' && DEFAULTS[name] !== text) asked.set(name, text);
 		}
-		// `formElement` is this `<form>` element
-		// `formData` is its `FormData` object that's about to be submitted
-		// `action` is the URL to which the form is posted
-		// calling `cancel()` will prevent the submission
-		// `submitter` is the `HTMLElement` that caused the form to be submitted
-		loading = true;
-		lastQuery = formData;
-		const fromMap = keepMap;
-		if (keepMap) {
-			keepMap = false;
-		} else {
-			// a new search: the map and the limit to a municipality belong to the old one
-			formData.delete('place');
-			picked = undefined;
+		// a search without any term is sent all the same, so that the server can say what is missing
+		if (![...TEXT_FIELDS, 'occupation'].some((name) => asked.has(name)))
+			asked.set('searchstring', '');
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref builds the path
+		await goto(`${localizeHref('/search')}?${asked}`, { noScroll: true, keepFocus: true });
+	}
+
+	// after every change of the address: the form shows the search of the address, the map of another search is
+	// dropped, and the answer comes into view
+	let shownSearch = searchKey(page.url);
+	afterNavigate(async (navigation) => {
+		const now = page.url.searchParams;
+		if (navigation.type !== 'enter') {
+			for (const name of TEXT_FIELDS) fields[name] = now.get(name) ?? '';
+			fromToFields[0] = now.get('from') || '1880';
+			fromToFields[1] = now.get('to') || '1950';
+			mode = now.get('mode') ?? 'exact';
+			sort = now.get('sort') ?? 'year';
+			kind = now.get('kind') ?? '';
+			code = now.get('code') ?? '';
+			nosub = now.get('nosub') === 'on';
+			// (a text that is not in the list stays, with its note)
+			if (now.get('occupation') || !occupationUnknown)
+				occupationText = occupationOf(now.get('occupation'));
+			if (now.get('book') || !bookUnknown) bookText = bookOf(now.get('book'));
+		}
+		if (searchKey(page.url) !== shownSearch) {
+			shownSearch = searchKey(page.url);
+			// a new search: the map and the street counts belong to the old one
 			streetData = undefined;
 			mapData = undefined;
 			mapOnly = undefined;
@@ -371,22 +449,37 @@
 			clearTimeout(yearTimer);
 			mapOpen = false;
 			mapFailed = false;
+			exportFailed = false;
+			exportTruncated = false;
 		}
+		const fromMap = stay;
+		stay = false;
+		// the forms fill the screen: bring the answer into view. Not after a choice on the map (the reader is looking
+		// at it), and not on the way back or forward, where the browser knows the place.
+		if (!search || fromMap || navigation.type === 'popstate') return;
+		await tick();
+		status?.scrollIntoView({
+			behavior: navigation.type === 'enter' ? 'instant' : 'smooth',
+			block: 'start'
+		});
+	});
+</script>
 
-		return async ({ update }) => {
-			// `result` is an `ActionResult` object
-			// `update` is a function which triggers the default logic that would be triggered if this callback wasn't set
-			await update({ reset: false });
-			showresults = STEP;
-			loading = false;
-			// the forms fill the screen: bring the answer into view
-			await tick();
-			// not after a choice on the map: the reader is looking at the map
-			if (!fromMap) status?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-		};
-	}}
+<svelte:head>
+	<title>{m.page_title_search()} – historic.localsearch</title>
+</svelte:head>
+
+<!-- #22: a GET form. With scripts the page builds a short address itself (submit); without them the browser sends
+     every field, and the server reads the same names. -->
+<form
+	method="GET"
+	class="container mx-auto flex flex-col justify-center"
+	action={localizeHref('/search')}
+	data-bg-color="white"
+	data-ready={ready}
+	bind:this={formElement}
+	onsubmit={submit}
 >
-	<input type="hidden" name="place" value={picked?.bfs ?? ''} />
 	<div class="box mx-auto flex w-full flex-col items-center px-4 pb-10 sm:w-fit md:px-16">
 		<div class="w-[300px] md:w-[370px]">
 			<h2>{m.emerald_soft_wood_carve()}</h2>
@@ -419,7 +512,7 @@
 			<!-- as typed, or also words that resemble the term (#26) -->
 			<label class="mt-2 block">
 				<span>{m.search_mode()}</span>
-				<select name="mode" data-testid="mode">
+				<select name="mode" data-testid="mode" bind:value={mode}>
 					<option value="exact">{m.bronze_cool_rain_drop()}</option>
 					<option value="approx">{m.purple_fast_dog_run()}</option>
 				</select>
@@ -473,7 +566,7 @@
 			{#if codeOffered}
 				<label class="mt-2 block">
 					<span>{m.field_code()}</span>
-					<select name="code" data-testid="code">
+					<select name="code" data-testid="code" bind:value={code}>
 						<option value="">{m.field_code_all()}</option>
 						{#each codeOptions as c (c.code)}
 							<option value={c.code}>{c.code} {c.place} ({formatNumber(c.n)})</option>
@@ -489,7 +582,7 @@
 			<!-- the order of the list (#23) -->
 			<label class="mt-2 block">
 				<span>{m.sort_label()}</span>
-				<select name="sort" data-testid="sort">
+				<select name="sort" data-testid="sort" bind:value={sort}>
 					<option value="year">{m.sort_year()}</option>
 					<option value="name">{m.sort_name()}</option>
 					<option value="locality">{m.sort_locality()}</option>
@@ -502,7 +595,7 @@
 				type="text"
 				maxlength="60"
 				onfocus={resetTopical}
-				bind:this={textfields.searchstring}
+				bind:value={fields.searchstring}
 				name="searchstring"
 			/>
 		</label>
@@ -534,7 +627,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.entityname1}
+			bind:value={fields.entityname1}
 			maxlength="60"
 			name="entityname1"
 			placeholder={m.ruby_smooth_glass_cut()}
@@ -543,7 +636,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.entityname2}
+			bind:value={fields.entityname2}
 			maxlength="60"
 			name="entityname2"
 			placeholder={m.mint_bitter_leaf_chew()}
@@ -552,7 +645,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.supplement}
+			bind:value={fields.supplement}
 			maxlength="60"
 			name="supplement"
 			placeholder={m.indigo_hot_flame_flicker()}
@@ -561,7 +654,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.street}
+			bind:value={fields.street}
 			maxlength="60"
 			name="street"
 			placeholder={m.agate_soft_silk_weave()}
@@ -570,7 +663,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.locality}
+			bind:value={fields.locality}
 			maxlength="60"
 			name="locality"
 			placeholder={m.jade_dull_stone_grind()}
@@ -579,7 +672,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.phonenumber}
+			bind:value={fields.phonenumber}
 			maxlength="60"
 			name="phonenumber"
 			placeholder={m.lavender_dim_shadow_hide()}
@@ -613,7 +706,7 @@
 			class="mt-4"
 			type="text"
 			onfocus={resetFullText}
-			bind:this={textfields.alliance}
+			bind:value={fields.alliance}
 			maxlength="60"
 			name="alliance"
 			placeholder={m.field_alliance()}
@@ -621,7 +714,7 @@
 		<div class="mt-4 w-[300px] md:w-[370px]">
 			<label>
 				<span>{m.field_kind()}</span>
-				<select name="kind" data-testid="kind">
+				<select name="kind" data-testid="kind" bind:value={kind}>
 					<option value="">{m.kind_all()}</option>
 					<option value="person">{m.kind_person()}</option>
 					<option value="firma">{m.kind_firma()}</option>
@@ -629,7 +722,7 @@
 				</select>
 			</label>
 			<label class="mt-2 block">
-				<input type="checkbox" name="nosub" />
+				<input type="checkbox" name="nosub" bind:checked={nosub} />
 				{m.field_nosub()}
 			</label>
 			<p class="pt-2 text-sm">{m.field_new_note()}</p>
@@ -653,7 +746,7 @@
 <div class="container mx-auto scroll-mt-4" bind:this={status} aria-live="polite">
 	{#if errorText}
 		<p class="status" role="alert" data-testid="error">{errorText}</p>
-	{:else if form?.results}
+	{:else if answer}
 		{#if picked}
 			<p class="status">
 				<button
@@ -666,19 +759,52 @@
 				</button>
 			</p>
 		{/if}
-		{#if loaded === 0}
+		{#if answer.year !== null}
+			<p class="status">
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- localizeHref builds the path -->
+				<a
+					class="chip"
+					href={address({ year: '' })}
+					data-sveltekit-noscroll
+					data-testid="year-only"
+					aria-label={m.year_only_remove({ year: String(answer.year) })}
+				>
+					{m.year_only({ year: String(answer.year) })} ×
+				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			</p>
+		{/if}
+		{#if loaded === 0 && pageNo === 1}
 			<p class="status" data-testid="no-hits">{m.amethyst_shiny_crystal_sparkle()}</p>
 		{:else}
 			<p class="status font-bold" data-testid="hit-count">
 				{total === null
-					? m.search_hits_more({ count: formatNumber(loaded) })
+					? m.search_hits_more({ count: formatNumber(firstShown + loaded) })
 					: m.search_hits({ count: formatNumber(total) })}
 			</p>
-			{#if truncated}
-				<p class="status" data-testid="truncated">
-					{m.search_truncated({ shown: formatNumber(loaded), year: String(lastYear) })}
-				</p>
-			{/if}
+		{/if}
+		<!-- the hits per year (#22): a click narrows the list to that year, the counts stay -->
+		{#if answer.years && answer.years.length > 1}
+			<div class="status" data-testid="years">
+				<p class="pb-1 font-bold">{m.years_overview()}</p>
+				<ul class="flex flex-wrap gap-x-3 gap-y-1">
+					{#each answer.years as row (row.year)}
+						<li>
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- localizeHref builds the path -->
+							<a
+								href={address({ year: answer.year === row.year ? '' : String(row.year) })}
+								data-sveltekit-noscroll
+								aria-current={answer.year === row.year ? 'true' : undefined}
+								data-testid="year-count"
+							>
+								{row.year}
+							</a>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
+							<span class="text-sm">{formatNumber(row.n)}</span>
+						</li>
+					{/each}
+				</ul>
+			</div>
 		{/if}
 		{#if loaded > 0 || picked}
 			<p class="status">
@@ -696,7 +822,7 @@
 	{/if}
 </div>
 
-{#if mapOpen && form?.results}
+{#if mapOpen && answer}
 	<div class="container mx-auto px-4 pb-6" data-testid="map-panel">
 		{#if mapLoading}
 			<p class="py-2">{m.map_loading()}</p>
@@ -932,16 +1058,39 @@
 				</div>
 			{/each}
 		{/each}
-		{#if showresults < loaded}
-			<div class="flex justify-center">
-				<button
-					class="h-10 rounded-full border border-current px-4"
-					data-testid="more"
-					onclick={() => (showresults += STEP)}
-				>
-					{m.cobalt_foggy_forest_whisper()} ({formatNumber(showresults)}/{formatNumber(loaded)})
-				</button>
-			</div>
+		<!-- the pages of the list (#22): links, so that every page has an address -->
+		{#if pageNo > 1 || answer?.more}
+			<nav class="flex items-center justify-center gap-4 pt-4" aria-label={m.pager_label()}>
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- localizeHref builds the path -->
+				{#if pageNo > 1}
+					<a
+						class="chip"
+						href={address({ p: pageNo > 2 ? String(pageNo - 1) : '' })}
+						data-sveltekit-noscroll
+						rel="prev"
+						data-testid="page-prev"
+					>
+						{m.pager_prev()}
+					</a>
+				{/if}
+				<span data-testid="page-info">
+					{pages === null
+						? m.pager_page({ page: formatNumber(pageNo) })
+						: m.pager_page_of({ page: formatNumber(pageNo), pages: formatNumber(pages) })}
+				</span>
+				{#if answer?.more}
+					<a
+						class="chip"
+						href={address({ p: String(pageNo + 1) })}
+						data-sveltekit-noscroll
+						rel="next"
+						data-testid="page-next"
+					>
+						{m.pager_next()}
+					</a>
+				{/if}
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			</nav>
 		{/if}
 		<!-- all hits of this search as a file (#28), under the list -->
 		<div class="pt-6">
@@ -1051,6 +1200,14 @@
 
 	a {
 		border-bottom: 1px solid #000;
+	}
+	/* a link that looks like the round buttons of the page */
+	a.chip {
+		@apply inline-flex h-10 items-center rounded-full border border-current px-4;
+	}
+	a[aria-current='true'] {
+		font-weight: 700;
+		background-color: #fdfd03;
 	}
 	a:has(img) {
 		border-bottom: none;

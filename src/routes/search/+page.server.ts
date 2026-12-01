@@ -13,48 +13,152 @@ import {
 } from '#lib/server/db/schema.ts';
 import { and, asc, count, eq, getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
-import { MAX_ROWS, excerpt } from '#lib/search.ts';
-import { CODE_FIRST_YEAR, approxSetup, criteria, networkKey } from '#lib/server/criteria.ts';
+import { EXPORT_MAX, excerpt } from '#lib/search.ts';
+import {
+	CODE_FIRST_YEAR,
+	approxSetup,
+	criteria,
+	networkKey,
+	tieBreak
+} from '#lib/server/criteria.ts';
 
 // counting the hits of a very broad search must not hold up the answer
 const COUNT_TIMEOUT_MS = 4000;
 // an approximate search of a frequent word reads much of the table: it gives up after this long
 const APPROX_TIMEOUT_MS = 20000;
 
+/** Entries on one page of the list (#22). */
+const PAGE_SIZE = 20;
+/** The list can be turned as far as the export reaches. */
+const LAST_PAGE = EXPORT_MAX / PAGE_SIZE;
+
 /**
- * Up to MAX_ROWS entries in the order asked for, and the number of all hits (null if unknown). An approximate search
- * (#26) also says of every entry how much it resembles the term (`similarity`, 1 = as typed).
+ * One page of entries in the order asked for (#22), and whether more follow. An approximate search (#26) also says
+ * of every entry how much it resembles the term (`similarity`, 1 = as typed).
  */
-async function run(where: SQL | undefined, order: SQL[], similarity?: SQL<number>) {
-	const db = getDb();
-	const rows = similarity
-		? await db.transaction(async (tx) => {
-				await tx.execute(approxSetup);
-				await tx.execute(sql.raw(`set local statement_timeout = ${APPROX_TIMEOUT_MS}`));
-				return await tx
-					.select({ ...getTableColumns(records), similarity })
-					.from(records)
-					.where(where)
-					.orderBy(...order)
-					.limit(MAX_ROWS);
-			})
-		: await db
-				.select()
+async function pageOf(
+	where: SQL | undefined,
+	order: SQL[],
+	page: number,
+	similarity?: SQL<number>
+) {
+	const rows = await getDb().transaction(async (tx) => {
+		if (similarity) await tx.execute(approxSetup);
+		await tx.execute(sql.raw(`set local statement_timeout = ${APPROX_TIMEOUT_MS}`));
+		return await tx
+			.select({ ...getTableColumns(records), similarity: similarity ?? sql<null>`null` })
+			.from(records)
+			.where(where)
+			.orderBy(...order, tieBreak)
+			.limit(PAGE_SIZE + 1)
+			.offset((page - 1) * PAGE_SIZE);
+	});
+	return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE };
+}
+
+/**
+ * The hits per year of a search, all its years (#22): the overview above the list, and the number of all hits.
+ * Null when counting a very broad search takes too long; the list is then shown without them.
+ */
+async function yearCounts(where: SQL | undefined, approx: boolean) {
+	try {
+		return await getDb().transaction(async (tx) => {
+			if (approx) await tx.execute(approxSetup);
+			await tx.execute(sql.raw(`set local statement_timeout = ${COUNT_TIMEOUT_MS}`));
+			return await tx
+				.select({ year: records.year, n: count() })
 				.from(records)
 				.where(where)
-				.orderBy(...order)
-				.limit(MAX_ROWS);
-	if (rows.length < MAX_ROWS) return { rows, total: rows.length };
-	try {
-		const total = await db.transaction(async (tx) => {
-			if (similarity) await tx.execute(approxSetup);
-			await tx.execute(sql.raw(`set local statement_timeout = ${COUNT_TIMEOUT_MS}`));
-			const [{ n }] = await tx.select({ n: count() }).from(records).where(where);
-			return n;
+				.groupBy(records.year)
+				.orderBy(asc(records.year));
 		});
-		return { rows, total };
 	} catch {
-		return { rows, total: null };
+		return null;
+	}
+}
+
+/** The municipality the list is narrowed to, by its number: its name for the page. */
+async function placeName(bfs: number) {
+	try {
+		const [row] = await getDb()
+			.select({ name: places.municipality })
+			.from(places)
+			.where(eq(places.bfs, bfs))
+			.limit(1);
+		return row?.name ?? String(bfs);
+	} catch {
+		return String(bfs);
+	}
+}
+
+/** The parts of the query string that make a search: without any of them the page shows the form only. */
+const TERMS = [
+	'searchstring',
+	'entityname1',
+	'entityname2',
+	'supplement',
+	'street',
+	'locality',
+	'phonenumber',
+	'alliance',
+	'occupation'
+];
+
+/**
+ * The answer to the search in the query string (#22): one page of entries, the number of hits, and the hits per
+ * year. Undefined without a search; `error` says what was wrong with it.
+ */
+async function answer(query: URLSearchParams) {
+	if (!TERMS.some((name) => (query.get(name) ?? '').trim() !== '')) {
+		// a search that was sent without any term says so; the bare page does not
+		return query.has('from') || query.has('searchstring')
+			? { error: 'no_criteria' as const }
+			: undefined;
+	}
+	const found = criteria(query, true);
+	if ('error' in found) return { error: found.error };
+	const asked = query.get('p') ?? '1';
+	const page = /^\d{1,4}$/.test(asked) ? Math.min(LAST_PAGE, Math.max(1, Number(asked))) : 1;
+	const placeAsked = Number(query.get('place') ?? '');
+	try {
+		const [list, counted, place] = await Promise.all([
+			pageOf(found.where, found.order, page, found.similarity),
+			yearCounts(found.whereAllYears, found.approx),
+			placeAsked ? placeName(placeAsked) : undefined
+		]);
+		const years = counted
+			?.filter((row) => row.year !== null)
+			.map((row) => ({ year: row.year!, n: row.n }));
+		const all = counted?.reduce((sum, row) => sum + row.n, 0);
+		// the hits of the list: of the one year it is narrowed to, else of all
+		const total =
+			found.year === undefined
+				? (all ?? null)
+				: counted
+					? (years!.find((row) => row.year === found.year)?.n ?? 0)
+					: null;
+		return {
+			// the entry text goes to the page as HTML: escaped, hits marked
+			results: list.rows.map((row) => ({
+				...row,
+				similarity: row.similarity === null ? undefined : Number(row.similarity),
+				aggregatedcontent: row.aggregatedcontent
+					? excerpt(row.aggregatedcontent, found.searchString)
+					: row.aggregatedcontent
+			})),
+			total,
+			years: years ?? null,
+			year: found.year ?? null,
+			place: placeAsked ? { bfs: placeAsked, name: place! } : null,
+			page,
+			pageSize: PAGE_SIZE,
+			more: list.more && page < LAST_PAGE,
+			sort: found.sort
+		};
+	} catch (e) {
+		console.error('search failed', e);
+		// an approximate search that ran out of time: say what helps
+		return { error: found.approx ? ('approx_too_broad' as const) : ('failed' as const) };
 	}
 }
 
@@ -257,26 +361,37 @@ async function codeList() {
 }
 
 /**
- * Which years from 1938 on can be searched by field: all their volumes, or only some (the others are still
- * text only). From the table `volumes`, so the form follows the imports by itself.
+ * The page: the answer to the search in its address (#22), and what the form offers. Which years from 1938 on can
+ * be searched by field (all their volumes, or only some; the others are still text only) comes from the table
+ * `volumes`, so the form follows the imports by itself.
  */
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ url }) => {
+	// the search itself, and what the form offers, side by side
+	const [search, form] = await Promise.all([answer(url.searchParams), formData()]);
+	return { ...form, search };
+};
+
+async function formData() {
 	try {
-		const rows = await getDb()
-			.select({
-				year: volumes.year,
-				all: count(),
-				withFields: sql<number>`count(*) filter (where ${volumes.withFields} > 0)`.mapWith(Number)
-			})
-			.from(volumes)
-			.where(sql`${volumes.year} >= 1938`)
-			.groupBy(volumes.year)
-			.orderBy(asc(volumes.year));
-		const occupations = await occupationList();
+		const [rows, occupations, bookRows, areaCodes] = await Promise.all([
+			getDb()
+				.select({
+					year: volumes.year,
+					all: count(),
+					withFields: sql<number>`count(*) filter (where ${volumes.withFields} > 0)`.mapWith(Number)
+				})
+				.from(volumes)
+				.where(sql`${volumes.year} >= 1938`)
+				.groupBy(volumes.year)
+				.orderBy(asc(volumes.year)),
+			occupationList(),
+			bookList(),
+			codeList()
+		]);
 		return {
 			occupations,
-			books: await bookList(),
-			areaCodes: await codeList(),
+			books: bookRows,
+			areaCodes,
 			fieldYears: {
 				full: rows.filter((r) => r.withFields === r.all).map((r) => r.year),
 				partial: rows.filter((r) => r.withFields > 0 && r.withFields < r.all).map((r) => r.year)
@@ -286,32 +401,9 @@ export const load: PageServerLoad = async () => {
 		// no table, no database (preview builds): the form works without the note
 		return { fieldYears: null, occupations: [], books: [], areaCodes: { codes: [], totals: {} } };
 	}
-};
+}
 
 export const actions: Actions = {
-	search: async (event) => {
-		const found = criteria(await event.request.formData(), true);
-		if ('error' in found) return fail(400, { error: found.error });
-		const { where, searchString, similarity, order, sort } = found;
-
-		try {
-			const { rows, total } = await run(where, order, similarity);
-			// the entry text goes to the page as HTML: escaped, hits marked
-			const results = rows.map((row) => ({
-				...row,
-				aggregatedcontent: row.aggregatedcontent
-					? excerpt(row.aggregatedcontent, searchString)
-					: row.aggregatedcontent
-			}));
-			return { results, total, sort };
-		} catch (e) {
-			console.error('search failed', e);
-			// an approximate search that ran out of time: say what helps
-			if (found.approx) return fail(503, { error: 'approx_too_broad' as const });
-			return fail(500, { error: 'failed' as const });
-		}
-	},
-
 	/** The same search, counted per municipality: asked for only when the map is opened. */
 	map: async (event) => {
 		const formData = await event.request.formData();

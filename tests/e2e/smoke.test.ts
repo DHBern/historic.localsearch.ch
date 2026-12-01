@@ -41,13 +41,16 @@ test('a full-text search works in place and lists entries by year', async ({ pag
 	await expect(page.locator('input[name=searchstring]')).toHaveValue('Hodel');
 });
 
-test('the button under the list shows more entries', async ({ page }) => {
+test('the link under the list leads to the next 20 entries', async ({ page }) => {
 	await openSearch(page);
 	await page.locator('input[name=searchstring]').fill('Hodel');
 	await page.locator('input[name=searchstring]').press('Enter');
 	await expect(page.locator('[data-testid=entry]')).toHaveCount(20);
-	await page.locator('[data-testid=more]').click();
-	await expect(page.locator('[data-testid=entry]')).toHaveCount(40);
+	const first = await page.locator('[data-testid=entry]').first().innerText();
+	await page.locator('[data-testid=page-next]').click();
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 2 von 155');
+	await expect(page.locator('[data-testid=entry]')).toHaveCount(20);
+	expect(await page.locator('[data-testid=entry]').first().innerText()).not.toBe(first);
 });
 
 test('a search by name finds the first phone book of 1880', async ({ page }) => {

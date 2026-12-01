@@ -8,7 +8,7 @@ test('the export holds all hits of the search, not the 20 on screen', async ({ p
 	await openSearch(page);
 	await page.locator('input[name=searchstring]').fill('Hodel');
 	await page.locator('input[name=searchstring]').press('Enter');
-	// 3,092 hits; the list on screen gets the first 2,500
+	// 3,092 hits; the list on screen shows 20 of them
 	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 3’092');
 	const download = page.waitForEvent('download');
 	await page.getByTestId('export-csv').click();
@@ -38,14 +38,15 @@ test('the export button stands under the list of hits', async ({ page }) => {
 	await page.locator('input[name=searchstring]').fill('Hodel');
 	await page.locator('input[name=searchstring]').press('Enter');
 	await expect(page.getByTestId('hit-count')).toBeVisible();
-	// in the order of the page: after the last entry and after the button that shows more entries
+	// in the order of the page: after the last entry and after the links to the other pages of the list
 	const after = await page.evaluate(() => {
 		const button = document.querySelector('[data-testid=export-csv]')!;
 		const follows = (other: Element) =>
 			(other.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 		const entries = document.querySelectorAll('[data-testid=entry]');
 		return (
-			follows(entries[entries.length - 1]) && follows(document.querySelector('[data-testid=more]')!)
+			follows(entries[entries.length - 1]) &&
+			follows(document.querySelector('[data-testid=page-next]')!)
 		);
 	});
 	expect(after).toBe(true);

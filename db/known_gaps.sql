@@ -7,6 +7,8 @@
 -- The six runs of kind 'entries' found on 30.11.2026 were read again and imported the same day (#96); none is left.
 -- Looked at on 30.11.2026: the first and the last page of each run, and one in the middle of the runs longer than
 -- five pages. To add a run: look at the scans, then add a line.
+-- Five runs in volumes of part A imported on 1.12.2026 (Luzern 1901, Solothurn 1887, St. Gallen 1898 and 1899)
+-- were looked at that day.
 CREATE TABLE IF NOT EXISTS known_gaps (
 	file text NOT NULL,
 	first_page integer NOT NULL,
@@ -76,11 +78,16 @@ INSERT INTO known_gaps (file, first_page, last_page, kind, note) VALUES
 	('P-260-1_Bern_1905', 263, 265, 'other', 'blank pages'),
 	('P-260-1_Bern_1906', 156, 158, 'other', 'opening hours of Biel, coloured divider'),
 	('P-260-1_Bern_1907', 303, 305, 'other', 'blank pages'),
+	('P-260-1_Luzern_1901', 57, 62, 'other', 'opening hours, tariffs'),
+	('P-260-1_Solothurn_1887', 7, 9, 'other', 'advertisements, title of the unofficial part'),
+	('P-260-1_Solothurn_1887', 11, 13, 'other', 'advertisements in the list by trade (its subscribers stand in the official list), coloured divider'),
 	('P-260-1_St_Gallen_1886', 26, 28, 'other', 'blank and coloured pages'),
 	('P-260-1_St_Gallen_1887', 29, 33, 'other', 'coloured dividers'),
 	('P-260-1_St_Gallen_1888_1', 35, 39, 'other', 'rates for advertisements, coloured divider'),
 	('P-260-1_St_Gallen_1888_2', 38, 42, 'other', 'rates for advertisements, title of the unofficial part'),
 	('P-260-1_St_Gallen_1888_2', 64, 68, 'other', 'rates for advertisements, advertisement'),
+	('P-260-1_St_Gallen_1898', 103, 106, 'other', 'tariffs, opening hours, coloured dividers'),
+	('P-260-1_St_Gallen_1899', 110, 116, 'other', 'opening hours, coloured divider, tariffs'),
 	('P-260-1_St_Gallen_1900', 119, 128, 'other', 'blank page, opening hours, tariffs'),
 	('P-260-1_St_Gallen_1901', 125, 133, 'other', 'tariffs, coloured divider'),
 	('P-260-1_St_Gallen_1910', 146, 148, 'other', 'tariff, blank page'),

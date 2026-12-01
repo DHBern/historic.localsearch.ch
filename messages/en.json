@@ -81,6 +81,7 @@
 	"pager_next": "Next page",
 	"pager_page": "Page {page}",
 	"pager_page_of": "Page {page} of {pages}",
+	"pager_limit": "The list shows the first {max} hits. Narrow the search, for instance with a click on a year, to see the others.",
 	"search_too_short": "Please enter at least 2 characters.",
 	"search_failed": "The search failed. Please try again later.",
 	"page_title_search": "Search",

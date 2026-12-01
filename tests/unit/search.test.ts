@@ -6,8 +6,23 @@ import {
 	escapeLike,
 	excerpt,
 	formatNumber,
+	pageCount,
 	scanId
 } from '../../src/lib/search.ts';
+
+describe('pageCount', () => {
+	it('counts the pages of a list, at least one (#22)', () => {
+		expect(pageCount(0)).toBe(1);
+		expect(pageCount(20)).toBe(1);
+		expect(pageCount(21)).toBe(2);
+		expect(pageCount(3092)).toBe(155);
+	});
+	it('names no more pages than the list can be turned to', () => {
+		// 164,849 hits would be 8,243 pages; the list ends with entry 100,000
+		expect(pageCount(100000)).toBe(5000);
+		expect(pageCount(164849)).toBe(5000);
+	});
+});
 
 describe('escapeLike', () => {
 	it('makes the LIKE wildcards literal (#13)', () => {

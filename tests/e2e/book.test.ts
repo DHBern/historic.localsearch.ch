@@ -1,5 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { openSearch } from './helpers.ts';
+import { expect, test, type Page } from '@playwright/test';
+import { openSearch, searchData } from './helpers.ts';
 
 // Limit a search to a book (#50) and choose the order of the list (#23), against the fixture database.
 
@@ -13,15 +13,6 @@ async function suggestion(page: Page, start: string) {
 	const value = values.find((v) => v.startsWith(start));
 	expect(value, `a suggestion that starts with "${start}" in ${values.join(' | ')}`).toBeTruthy();
 	return value!;
-}
-
-async function search(request: APIRequestContext, form: Record<string, string>) {
-	const response = await request.post('/search?/search', {
-		form,
-		headers: { 'x-sveltekit-action': 'true', origin: 'http://localhost:4173' }
-	});
-	const body = await response.json();
-	return { status: body.status as number, data: String(body.data) };
 }
 
 test('the book field suggests the books of both periods', async ({ page }) => {
@@ -45,9 +36,14 @@ test('a search limited to a book of a network finds only its volumes', async ({ 
 	// the fixture has 55 entries of the name in the books of Bern, four of them in "Bern / Val-de-Travers"
 	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 55');
 	expect(all).not.toBe('Treffer: 55');
-	await page.getByTestId('more').click();
-	const files = await entries(page).locator('dd a[href*="rechercheonline"]').allTextContents();
-	expect(files.length).toBeGreaterThan(20);
+	// all three pages of the list
+	const files: string[] = [];
+	for (const pageNo of [1, 2, 3]) {
+		await expect(page.getByTestId('page-info')).toHaveText(`Seite ${pageNo} von 3`);
+		files.push(...(await entries(page).locator('dd a[href*="rechercheonline"]').allTextContents()));
+		if (pageNo < 3) await page.getByTestId('page-next').click();
+	}
+	expect(files.length).toBe(55);
 	expect(
 		files.every((file) => /^P-260(-1)?_(Netzgruppe)?Bern(_ValdeTravers)?_\d{4}/.test(file.trim()))
 	).toBe(true);
@@ -65,17 +61,13 @@ test('a regional volume holds its parts a and b, and a part can be chosen alone'
 	request
 }) => {
 	const count = async (book: string) => {
-		const { data } = await search(request, {
+		const answer = await searchData(request, {
 			entityname1: 'Hodel',
 			from: '1911',
 			to: '1920',
 			book
 		});
-		const values = JSON.parse(data) as unknown[];
-		const result = values.find(
-			(v) => typeof v === 'object' && v !== null && 'results' in v
-		) as Record<string, number>;
-		return (values[result.results] as unknown[]).length;
+		return answer.total!;
 	};
 	const [whole, a, b] = [await count('2'), await count('2a'), await count('2b')];
 	expect(a).toBeGreaterThan(0);
@@ -107,10 +99,12 @@ test('a text that is no book is not searched for', async ({ page }) => {
 });
 
 test('a book sent past the form that does not exist finds nothing', async ({ request }) => {
-	const { data } = await search(request, { entityname1: 'Hodel', book: 'Bümpliz' });
-	expect(data).toContain('"total":');
-	expect(data).not.toContain('Hodel');
-	expect((await search(request, { entityname1: 'Hodel', sort: 'page' })).status).toBe(400);
+	const answer = await searchData(request, { entityname1: 'Hodel', book: 'Bümpliz' });
+	expect(answer.total).toBe(0);
+	expect(answer.results).toEqual([]);
+	expect((await searchData(request, { entityname1: 'Hodel', sort: 'page' })).error).toBe(
+		'invalid_sort'
+	);
 });
 
 test('the info button explains what a book is: on focus, and after a tap', async ({ page }) => {
@@ -160,18 +154,19 @@ test('the list can be ordered by name: no headings per year, the year stands wit
 });
 
 test('the list can be ordered by place', async ({ request }) => {
-	const { data } = await search(request, {
-		entityname1: 'Hodel',
-		from: '1900',
-		to: '1920',
-		sort: 'locality'
-	});
-	const values = JSON.parse(data) as unknown[];
-	const rows = values.filter(
-		(v) => typeof v === 'object' && v !== null && 'locality' in v && 'entityname1' in v
-	) as Record<string, number>[];
-	const places = rows.map((row) => values[row.locality] as string | null);
-	expect(places.length).toBeGreaterThan(20);
+	// three pages of the list, one after the other (#22): the order holds across them
+	const places: (string | null)[] = [];
+	for (const p of ['1', '2', '3']) {
+		const answer = await searchData(request, {
+			entityname1: 'Hodel',
+			from: '1900',
+			to: '1920',
+			sort: 'locality',
+			p
+		});
+		places.push(...answer.results!.map((row) => row.locality as string | null));
+	}
+	expect(places.length).toBe(60);
 	const known = places.filter((p): p is string => p !== null);
 	// the order of the database (its collation), checked on what it must do: no place returns after another began
 	const seen = new Set<string>();

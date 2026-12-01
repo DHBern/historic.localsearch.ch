@@ -1,21 +1,14 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { openSearch } from './helpers.ts';
+import { openSearch, searchData } from './helpers.ts';
 
 // Limit a search to a network group by its area code, for searches from 1930 on (#50), against the fixture
 // database: 19 entries of Genève carry "022" in 1938; the entries of Genève of other years get it from the place.
 
-async function search(request: APIRequestContext, form: Record<string, string>) {
-	const response = await request.post('/search?/search', {
-		form,
-		headers: { 'x-sveltekit-action': 'true', origin: 'http://localhost:4173' }
-	});
-	const body = await response.json();
-	const values = body.type === 'success' ? (JSON.parse(String(body.data)) as unknown[]) : [];
-	const result = values.find((v) => typeof v === 'object' && v !== null && 'results' in v) as
-		Record<string, number> | undefined;
-	const rows = result ? (values[result.results] as number[]).map((i) => values[i]) : [];
-	const years = (rows as Record<string, number>[]).map((row) => values[row.year] as number);
-	return { status: body.status as number, years };
+/** The year of every hit of a search, from the hits per year the server counts (#22). */
+async function search(request: APIRequestContext, query: Record<string, string>) {
+	const answer = await searchData(request, query);
+	const years = (answer.years ?? []).flatMap((row) => Array<number>(row.n).fill(row.year));
+	return { error: answer.error, years };
 }
 
 test('the field is offered only for searches that start in 1930 or later', async ({ page }) => {
@@ -70,9 +63,9 @@ test('entries of years without a printed code get the code of their place', asyn
 
 test('refuses a code for years before 1930, and what is no code', async ({ request }) => {
 	expect(
-		(await search(request, { locality: 'Gen', from: '1920', to: '1950', code: '022' })).status
-	).toBe(400);
+		(await search(request, { locality: 'Gen', from: '1920', to: '1950', code: '022' })).error
+	).toBe('code_too_early');
 	expect(
-		(await search(request, { locality: 'Gen', from: '1930', to: '1950', code: '22' })).status
-	).toBe(400);
+		(await search(request, { locality: 'Gen', from: '1930', to: '1950', code: '22' })).error
+	).toBe('invalid_code');
 });

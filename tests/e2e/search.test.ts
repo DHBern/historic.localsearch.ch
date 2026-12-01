@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openSearch } from './helpers.ts';
+import { openSearch, searchData } from './helpers.ts';
 
 // One test per defect of the bug-fix epic (#32), against the fixture database.
 
@@ -11,12 +11,12 @@ async function fullText(page: Page, term: string) {
 
 const entries = (page: Page) => page.locator('[data-testid=entry]');
 
-test('states the number of hits, and says when the list is cut (#7)', async ({ page }) => {
+test('states the number of hits and the pages of the list (#7, #22)', async ({ page }) => {
 	await fullText(page, 'Hodel');
-	// the fixture has 3,092 hits; the server sends the first 2,500
+	// the fixture has 3,092 hits: 155 pages of 20
 	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 3’092');
-	await expect(page.getByTestId('truncated')).toContainText('die ersten 2’500 Treffer');
-	await expect(page.getByTestId('truncated')).toContainText('reicht bis 1947');
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 1 von 155');
+	await expect(page.getByTestId('page-prev')).toHaveCount(0);
 });
 
 test('a complete list has a count and no notice (#7)', async ({ page }) => {
@@ -26,7 +26,7 @@ test('a complete list has a count and no notice (#7)', async ({ page }) => {
 	await page.locator('input[name=entityname1]').fill('Hodel');
 	await page.locator('input[name=entityname1]').press('Enter');
 	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 18');
-	await expect(page.getByTestId('truncated')).toHaveCount(0);
+	await expect(page.getByTestId('page-info')).toHaveCount(0);
 });
 
 test('says so when nothing was found (#8)', async ({ page }) => {
@@ -67,27 +67,171 @@ test('does not treat the search term as HTML (#10)', async ({ page }) => {
 	expect(dialogs).toEqual([]);
 });
 
-test('the button names what it adds and leaves when all is shown (#11)', async ({ page }) => {
+test('the links to other pages say where the reader is, and go when all is shown (#11, #22)', async ({
+	page
+}) => {
 	await openSearch(page);
 	await page.locator('input[name=to]').fill('1900');
 	await page.locator('input[name=entityname1]').fill('Hodel');
 	await page.locator('input[name=entityname1]').press('Enter');
-	// 18 hits: fewer than one step, so there is nothing to add
+	// 18 hits: fewer than one page, so there is nowhere to go
 	await expect(entries(page)).toHaveCount(18);
-	await expect(page.getByTestId('more')).toHaveCount(0);
+	await expect(page.getByTestId('page-next')).toHaveCount(0);
 
 	await fullText(page, 'Hodel');
-	await expect(page.getByTestId('more')).toHaveText('Weitere Einträge (20/2’500)');
-	await page.getByTestId('more').click();
-	await expect(page.getByTestId('more')).toHaveText('Weitere Einträge (40/2’500)');
+	await expect(page.getByTestId('page-next')).toHaveText('Nächste Seite');
+	await page.getByTestId('page-next').click();
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 2 von 155');
+	await expect(page).toHaveURL(/[?&]p=2\b/);
+	await page.getByTestId('page-prev').click();
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 1 von 155');
+	// the first page has no number in its address
+	await expect(page).not.toHaveURL(/[?&]p=/);
 });
 
-test('a new search starts again with 20 entries (#11)', async ({ page }) => {
+test('a new search starts again on the first page (#11)', async ({ page }) => {
 	await fullText(page, 'Hodel');
-	await page.getByTestId('more').click();
-	await expect(entries(page)).toHaveCount(40);
+	await page.getByTestId('page-next').click();
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 2 von 155');
 	await page.locator('input[name=searchstring]').press('Enter');
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 1 von 155');
 	await expect(entries(page)).toHaveCount(20);
+});
+
+// #22: a search is an address. It can be linked, loaded again and left with the back button; the server sends one
+// page of the list, and the hits per year.
+
+test('the address holds the search: a reload shows the same list and the same form (#22)', async ({
+	page
+}) => {
+	await openSearch(page);
+	await page.locator('input[name=from]').fill('1900');
+	await page.locator('input[name=to]').fill('1920');
+	await page.getByTestId('sort').selectOption('name');
+	await page.locator('input[name=entityname1]').fill('Hodel');
+	await page.locator('input[name=entityname1]').press('Enter');
+	await expect(page.getByTestId('hit-count')).toBeVisible();
+	// only what was filled in: the order by year and the exact spelling are not named
+	const url = new URL(page.url());
+	expect(Object.fromEntries(url.searchParams)).toEqual({
+		from: '1900',
+		to: '1920',
+		sort: 'name',
+		entityname1: 'Hodel'
+	});
+	const count = await page.getByTestId('hit-count').innerText();
+	const first = await entries(page).first().innerText();
+	await page.reload();
+	await page.locator('form[data-ready=true]').waitFor();
+	await expect(page.getByTestId('hit-count')).toHaveText(count);
+	expect(await entries(page).first().innerText()).toBe(first);
+	await expect(page.locator('input[name=entityname1]')).toHaveValue('Hodel');
+	await expect(page.locator('input[name=from]')).toHaveValue('1900');
+	await expect(page.locator('input[name=to]')).toHaveValue('1920');
+	await expect(page.getByTestId('sort')).toHaveValue('name');
+});
+
+test('the back button returns to the search before, list and form (#22)', async ({ page }) => {
+	await fullText(page, 'Hodel');
+	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 3’092');
+	await page.locator('input[name=searchstring]').fill('Annoncenbureau');
+	await page.locator('input[name=searchstring]').press('Enter');
+	await expect(page.getByTestId('hit-count')).not.toHaveText('Treffer: 3’092');
+	await page.goBack();
+	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 3’092');
+	await expect(page.locator('input[name=searchstring]')).toHaveValue('Hodel');
+});
+
+test('the language switch keeps the search (#22)', async ({ page }) => {
+	await fullText(page, 'Hodel');
+	await expect(page.getByTestId('hit-count')).toHaveText('Treffer: 3’092');
+	await page.getByRole('button', { name: 'fr', exact: true }).click();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+	await expect(page.getByTestId('hit-count')).toContainText('3’092');
+	await expect(page.locator('input[name=searchstring]')).toHaveValue('Hodel');
+});
+
+test('the list reaches past the old limit of 2,500 entries (#22)', async ({ page }) => {
+	await page.goto('/search?searchstring=Hodel&p=155');
+	// 3,092 hits: the last page holds the last 12
+	await expect(page.getByTestId('page-info')).toHaveText('Seite 155 von 155');
+	await expect(entries(page)).toHaveCount(12);
+	await expect(page.getByTestId('page-next')).toHaveCount(0);
+	await expect(page.getByTestId('year').last()).toHaveText('1950');
+});
+
+// Entries of one page of a volume tie in the order of the list. Without a tie-break the database is free to return
+// them in another order for another page, and an entry shows up twice or never.
+for (const query of [
+	{ entityname1: 'Hodel', from: '1919', to: '1921' },
+	// (this one fails without the tie-break: counter-tested on 1.12.2026)
+	{ searchstring: 'Hodel', from: '1930', to: '1950', sort: 'locality' }
+] as Record<string, string>[]) {
+	test(`every hit stands on exactly one page: ${JSON.stringify(query)} (#22)`, async ({
+		request
+	}) => {
+		const first = await searchData(request, query);
+		expect(first.total).toBeGreaterThan(40);
+		const pages = Math.ceil(first.total! / 20);
+		const walk = async (order: number[]) => {
+			const seen = new Map<string, number>();
+			for (const p of order) {
+				const answer = await searchData(request, { ...query, p: String(p) });
+				for (const row of answer.results!) {
+					const key = JSON.stringify(row);
+					seen.set(key, (seen.get(key) ?? 0) + 1);
+				}
+			}
+			return seen;
+		};
+		const forward = await walk(Array.from({ length: pages }, (_, i) => i + 1));
+		expect([...forward.values()].reduce((sum, n) => sum + n, 0)).toBe(first.total);
+		// the whole result in one piece, as the export reads it: every entry as often as the pages show it
+		const whole = new Map<string, number>();
+		const csv = await request.post('/search/export', {
+			form: query,
+			headers: { origin: 'http://localhost:4173' }
+		});
+		const lines = (await csv.text()).slice(1).trimEnd().split('\r\n').slice(1);
+		expect(lines.length).toBe(first.total);
+		for (const line of lines) whole.set(line, (whole.get(line) ?? 0) + 1);
+		expect([...forward.values()].sort()).toEqual([...whole.values()].sort());
+		// and asked again from the last page to the first, the same
+		const back = await walk(Array.from({ length: pages }, (_, i) => pages - i));
+		expect([...back].sort()).toEqual([...forward].sort());
+	});
+}
+
+test('the hits per year narrow the list with a click, and keep counting all years (#22)', async ({
+	page
+}) => {
+	await openSearch(page);
+	await page.locator('input[name=from]').fill('1900');
+	await page.locator('input[name=to]').fill('1920');
+	await page.locator('input[name=entityname1]').fill('Hodel');
+	await page.locator('input[name=entityname1]').press('Enter');
+	const all = await page.getByTestId('hit-count').innerText();
+	const years = page.getByTestId('years');
+	await expect(years).toContainText('Treffer pro Jahr');
+	const item = years.locator('li').filter({ hasText: /^\s*1910/ });
+	const n = (await item.locator('span').innerText()).trim();
+	await item.getByTestId('year-count').click();
+	await expect(page).toHaveURL(/[?&]year=1910\b/);
+	await expect(page.getByTestId('hit-count')).toHaveText(`Treffer: ${n}`);
+	await expect(page.getByTestId('year')).toHaveText(['1910']);
+	// the overview still shows every year, the chosen one marked
+	await expect(years.locator('li').filter({ hasText: /^\s*1905/ })).toHaveCount(1);
+	await expect(item.getByTestId('year-count')).toHaveAttribute('aria-current', 'true');
+	await page.getByTestId('year-only').click();
+	await expect(page.getByTestId('hit-count')).toHaveText(all);
+	await expect(page).not.toHaveURL(/[?&]year=/);
+});
+
+test('a search without a term says what is missing (#22)', async ({ page }) => {
+	await openSearch(page);
+	await page.locator('input[name=searchstring]').press('Enter');
+	await expect(page.getByTestId('error')).toBeVisible();
+	await expect(entries(page)).toHaveCount(0);
 });
 
 test('brings the answer into view (#12)', async ({ page }) => {
@@ -107,7 +251,7 @@ test('the help text describes the approximate search as it works (#14, #26)', as
 	await openSearch(page);
 	await page.getByRole('button', { name: 'Hilfe' }).click();
 	const help = page.getByRole('dialog');
-	await expect(help).toContainText('Weitere Einträge');
+	await expect(help).toContainText('Nächste Seite');
 	await expect(help).toContainText('Ungefähre Suche');
 	await expect(help).toContainText('wie ähnlich');
 	await expect(help).not.toContainText('auf eigene Gefahr');

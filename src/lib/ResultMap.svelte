@@ -324,6 +324,8 @@
 		if (now === framed) return;
 		framed = now;
 		frame();
+		// the streets of the town may be there before the list has caught up (#22): the view goes to them
+		if (now !== undefined && streets?.length) drawStreets();
 	});
 </script>
 

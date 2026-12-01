@@ -13,7 +13,7 @@ import {
 } from '#lib/server/db/schema.ts';
 import { and, asc, count, eq, getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
-import { EXPORT_MAX, excerpt } from '#lib/search.ts';
+import { LAST_PAGE, PAGE_SIZE, excerpt } from '#lib/search.ts';
 import {
 	CODE_FIRST_YEAR,
 	approxSetup,
@@ -26,11 +26,6 @@ import {
 const COUNT_TIMEOUT_MS = 4000;
 // an approximate search of a frequent word reads much of the table: it gives up after this long
 const APPROX_TIMEOUT_MS = 20000;
-
-/** Entries on one page of the list (#22). */
-const PAGE_SIZE = 20;
-/** The list can be turned as far as the export reaches. */
-const LAST_PAGE = EXPORT_MAX / PAGE_SIZE;
 
 /**
  * One page of entries in the order asked for (#22), and whether more follow. An approximate search (#26) also says

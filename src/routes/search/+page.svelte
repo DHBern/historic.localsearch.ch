@@ -8,7 +8,7 @@
 	import typewriter from '#lib/typewriter.ts';
 	import type { PageData } from './$types';
 	import pdfIds from './pdfIds.json';
-	import { EXPORT_MAX, exportFileName, formatNumber, scanId } from '#lib/search.ts';
+	import { EXPORT_MAX, exportFileName, formatNumber, pageCount, scanId } from '#lib/search.ts';
 	import { onMount, tick } from 'svelte';
 
 	let { data }: { data: PageData } = $props();
@@ -84,9 +84,9 @@
 	const total = $derived(answer?.total ?? null);
 	const pageNo = $derived(answer?.page ?? 1);
 	const firstShown = $derived(((answer?.page ?? 1) - 1) * (answer?.pageSize ?? 20));
-	const pages = $derived(
-		total === null || !answer ? null : Math.max(1, Math.ceil(total / answer.pageSize))
-	);
+	const pages = $derived(total === null || !answer ? null : pageCount(total));
+	// a very broad search: the list ends before the hits do
+	const beyond = $derived(total !== null && total > EXPORT_MAX);
 	/** The address of this search with some parts changed ('' removes one); always back to the first page unless `p` is given. */
 	function address(change: Record<string, string>) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read in one go
@@ -782,6 +782,11 @@
 				{total === null
 					? m.search_hits_more({ count: formatNumber(firstShown + loaded) })
 					: m.search_hits({ count: formatNumber(total) })}
+			</p>
+		{/if}
+		{#if beyond}
+			<p class="status" data-testid="list-limit">
+				{m.pager_limit({ max: formatNumber(EXPORT_MAX) })}
 			</p>
 		{/if}
 		<!-- the hits per year (#22): a click narrows the list to that year, the counts stay -->

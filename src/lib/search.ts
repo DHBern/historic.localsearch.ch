@@ -2,6 +2,19 @@
 
 /** A CSV export holds at most this many entries, oldest first (#28). */
 export const EXPORT_MAX = 100000;
+/** Entries on one page of the result list (#22). */
+export const PAGE_SIZE = 20;
+/** The list can be turned as far as the export reaches. */
+export const LAST_PAGE = EXPORT_MAX / PAGE_SIZE;
+
+/**
+ * The pages a list of `total` hits has: at least one, and no more than can be reached. A very broad search has
+ * more hits than the list shows (164,849 hits are 8,243 pages; the list ends at page 5,000).
+ */
+export function pageCount(total: number): number {
+	return Math.min(LAST_PAGE, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+}
+
 export const MIN_LENGTH = 2;
 export const MAX_LENGTH = 60;
 

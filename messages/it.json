@@ -80,6 +80,7 @@
 	"pager_next": "Pagina successiva",
 	"pager_page": "Pagina {page}",
 	"pager_page_of": "Pagina {page} di {pages}",
+	"pager_limit": "L'elenco mostra i primi {max} risultati. Restringere la ricerca, ad esempio con un clic su un anno, per vedere gli altri.",
 	"search_too_short": "Inserire almeno 2 caratteri.",
 	"search_failed": "La ricerca non è riuscita. Riprovare più tardi.",
 	"page_title_search": "Ricerca",

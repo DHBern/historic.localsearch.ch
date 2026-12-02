@@ -87,6 +87,10 @@
 	const pages = $derived(total === null || !answer ? null : pageCount(total));
 	// a very broad search: the list ends before the hits do
 	const beyond = $derived(total !== null && total > EXPORT_MAX);
+	/** With fewer years the list of the counts says it all; from here on they are also drawn as bars (#58). */
+	const CHART_MIN_YEARS = 5;
+	/** A year with hits keeps a bar that can be seen and hit, however few they are (of 48 units). */
+	const BAR_MIN = 4;
 	/** The address of this search with some parts changed ('' removes one); always back to the first page unless `p` is given. */
 	function address(change: Record<string, string>) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read in one go
@@ -793,6 +797,42 @@
 		{#if answer.years && answer.years.length > 1}
 			<div class="status" data-testid="years">
 				<p class="pb-1 font-bold">{m.years_overview()}</p>
+				<!-- the same counts as a curve (#58, O-6): one bar per year, years without hits stay empty. The list below
+				     holds the numbers; the bars repeat its links for the mouse. -->
+				{#if answer.years.length >= CHART_MIN_YEARS}
+					{@const first = answer.years[0].year}
+					{@const last = answer.years[answer.years.length - 1].year}
+					{@const top = Math.max(...answer.years.map((row) => row.n))}
+					<div class="chart pb-2" data-testid="years-chart" aria-hidden="true">
+						<svg
+							viewBox="0 0 {(last - first + 1) * 10} 48"
+							preserveAspectRatio="none"
+							class="block h-12 w-full"
+						>
+							{#each answer.years as row (row.year)}
+								{@const height = Math.max(BAR_MIN, (row.n / top) * 46)}
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- localizeHref builds the path -->
+								<a
+									href={address({ year: answer.year === row.year ? '' : String(row.year) })}
+									data-sveltekit-reset="false"
+									tabindex="-1"
+								>
+									<title>{row.year}: {formatNumber(row.n)}</title>
+									<rect
+										x={(row.year - first) * 10 + 1}
+										y={48 - height}
+										width="8"
+										{height}
+										class:picked={answer.year === row.year}
+									/>
+								</a>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+							{/each}
+						</svg>
+						<p class="flex justify-between pt-1 text-sm"><span>{first}</span><span>{last}</span></p>
+					</div>
+					<p class="pb-1 text-sm" data-testid="years-note">{m.years_chart_note()}</p>
+				{/if}
 				<ul class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each answer.years as row (row.year)}
 						<li>
@@ -1125,6 +1165,17 @@
 <style lang="postcss">
 	.status {
 		@apply px-4 py-2;
+	}
+	.chart {
+		max-width: 36rem;
+	}
+	.chart rect {
+		fill: currentColor;
+		opacity: 0.55;
+	}
+	.chart a:hover rect,
+	.chart rect.picked {
+		opacity: 1;
 	}
 	.experimental {
 		margin-left: 0.5em;

@@ -73,6 +73,7 @@
 	"search_hits": "Risultati: {count}",
 	"search_hits_more": "Risultati: più di {count}",
 	"years_overview": "Risultati per anno",
+	"years_chart_note": "Le cifre dipendono anche da quante iscrizioni di un anno sono ricercabili; non misurano la diffusione.",
 	"year_only": "Solo {year}",
 	"year_only_remove": "Togliere la limitazione al {year}",
 	"pager_label": "Pagine dell'elenco dei risultati",

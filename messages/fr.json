@@ -73,6 +73,7 @@
 	"search_hits": "Résultats : {count}",
 	"search_hits_more": "Résultats : plus de {count}",
 	"years_overview": "Résultats par année",
+	"years_chart_note": "Les chiffres dépendent aussi du nombre d’inscriptions consultables par année ; ils ne mesurent pas la diffusion.",
 	"year_only": "Seulement {year}",
 	"year_only_remove": "Lever la limitation à {year}",
 	"pager_label": "Pages de la liste des résultats",

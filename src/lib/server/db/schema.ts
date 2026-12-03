@@ -36,9 +36,10 @@ export const records = pgTable(
 				'btree',
 				table.entityname1.asc().nullsLast().op('text_ops')
 			),
-			idxEntityname2: index('idx_entityname2').using(
+			idxFilePage: index('idx_file_page').using(
 				'btree',
-				table.entityname2.asc().nullsLast().op('text_ops')
+				table.file.asc().nullsLast().op('text_ops'),
+				table.page.asc().nullsLast().op('int4_ops')
 			),
 			idxLocality: index('idx_locality').using(
 				'btree',

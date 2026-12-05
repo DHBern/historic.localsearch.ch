@@ -29,6 +29,8 @@ export const records = pgTable(
 		alliance: text(),
 		// ids of the normalised occupations and trades found in the supplement (#58), filled by db/occupations_fill.sql
 		occupations: text().array()
+		// the table also has `nr`, the number of the entry inside its volume: (file, nr) is the primary key (#21,
+		// db/records_number.sql). It is not read here yet: a volume that is imported again gets new numbers
 	},
 	(table) => {
 		return {

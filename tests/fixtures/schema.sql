@@ -1,4 +1,4 @@
--- The table as it exists in production (one table, no key), with the
+-- The table as it exists in production (one table), with the
 -- trigram indexes the search relies on.
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 DROP TABLE IF EXISTS records;
@@ -19,5 +19,9 @@ CREATE TABLE records (
 	title text,
 	alliance text,
 	-- ids of the normalised occupations, from the occupation register (#58)
-	occupations text[]
+	occupations text[],
+	-- the number of the entry inside its volume (#21): the last column, given by the trigger of db/records_number.sql
+	nr integer NOT NULL,
+	CONSTRAINT records_pkey PRIMARY KEY (file, nr) DEFERRABLE
 );
+\ir ../../db/records_number.sql

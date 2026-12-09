@@ -6,6 +6,8 @@
 -- the table does not double in size), and the index is built CONCURRENTLY. Can be run again after a break: it
 -- goes on with the volumes that have no numbers yet.
 --   psql -v ON_ERROR_STOP=1 -f db/records_key.sql
+-- Run on production on 9.12.2026 (about 100 minutes). Correction to the line above: the site kept answering, but
+-- the search took 25 s to over a minute per query while the numbers were filled. See the README.
 \set ON_ERROR_STOP 1
 \timing on
 ALTER TABLE records ADD COLUMN IF NOT EXISTS nr integer;

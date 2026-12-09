@@ -49,9 +49,36 @@ Every pull request runs lint, type check and both test suites in GitHub Actions
 (`.github/workflows/ci.yml`). Vercel also builds a preview of each pull request; the
 preview uses the production database.
 
+## The table `records`
+
+One row per entry of a directory. `file` names the volume (`P-260-1_3_1946`), `page` the scan inside it; the image
+of a page is `https://iiif.ptt-archiv.ch/iiif/3/<file>_<page, four digits>.jp2/…`.
+
+**Key.** The primary key is `(file, nr)`: `nr` numbers the entries of a volume in the order of the book (page, then
+the order of the reading). It is defined in `db/records_number.sql`:
+
+- A row inserted without a number gets the next free one of its volume (trigger `records_number`).
+- `SELECT records_renumber('<file>')` counts a volume again from 1. Scripts that replace a volume, or pages of it,
+  call it afterwards.
+- A staging table made with `(LIKE records)` carries a `nr` that may not be empty: drop the column before filling
+  the table (`ALTER TABLE staging DROP COLUMN IF EXISTS nr`), then `INSERT INTO records SELECT * FROM staging` works.
+- A correction that deletes a row leaves a gap and moves no other number.
+
+So the numbers of a volume change when the volume is imported again, and only then. Once a volume is not read again,
+`(file, nr)` is a permanent address of its entries. The app does not read `nr` yet: a link to a single entry should
+wait until the volumes in question are final (the volumes of 1915–1937 are to be read again, #104).
+
+**Indexes.** The search runs over trigram indexes (`idx_trgm_*`, one per field); `idx_file_page` on `(file, page)`
+serves everything asked by volume or page (`db/file_page_index.sql`); `idx_occupations` the occupation search.
+
+**Changing the table on production.** A step that writes every row (`db/records_key.sql` did, on 9.12.2026) fills
+the indexes with new versions of all rows: the search took 25 s to over a minute per query for as long as it ran,
+and the database grew from 6.4 to 8.5 GB. Run such a step at night and volume by volume, and rebuild the indexes
+afterwards (`REINDEX INDEX CONCURRENTLY`, one index at a time) to give the space back.
+
 ## Tables built from `records`
 
-Two small tables are derived from `records` and have to be rebuilt after every import or correction of it. Both
+These tables are derived from `records` and have to be rebuilt after every import or correction of it. The
 scripts replace the whole content and can be run again at any time.
 
 | Table                                                                             | Read by                                                                   | Rebuild                                                                         |
